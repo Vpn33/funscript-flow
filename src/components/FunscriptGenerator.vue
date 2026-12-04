@@ -1,0 +1,1509 @@
+<template>
+    <div class="app-container">
+        <header class="app-header">
+            <h1>Oflow → Funscript 生成器</h1>
+            <div class="subtitle">将视频光流转化为互动脚本 (独立页面版)</div>
+        </header>
+
+        <div class="main-grid">
+            <!-- ================= 左侧：工作区 ================= -->
+            <div class="left-column">
+                <!-- 视频预览卡片 -->
+                <div class="card">
+                    <div class="video-wrapper" ref="videoWrapperRef">
+                        <video ref="videoRef" class="preview"
+                            :controls="phase === 'idle' || phase === 'ready' || phase === 'done'" muted playsinline
+                            crossorigin="anonymous" @loadedmetadata="onLoadedMetadata" @ended="handleEnded"
+                            @pause="handlePause" @playing="handlePlaying" @waiting="handleWaiting" />
+
+                        <canvas v-show="config.useRoi && phase === 'ready'" ref="canvasRef" class="roi-canvas"
+                            @mousedown="startDraw" @mousemove="drawing" @mouseup="endDraw" @mouseleave="endDraw" />
+
+                        <div v-if="phase === 'capturing' && !status" class="video-mask"></div>
+
+                        <!-- 空状态提示 -->
+                        <div v-if="!videoLoaded" class="video-placeholder">
+                            请选择本地文件或从右侧网页监听器抓取视频
+                        </div>
+                    </div>
+
+                    <!-- 进度区域 -->
+                    <div class="progress-wrap">
+                        <div class="progress-bar">
+                            <div class="progress-fill" :style="{ width: progress + '%' }"></div>
+                        </div>
+                        <div class="progress-info">
+                            <span class="phase-label">{{ phaseLabel }}</span>
+                            <span class="percent">{{ progress.toFixed(1) }}%</span>
+                        </div>
+                        <div v-if="phase === 'capturing'" class="progress-sub">
+                            已采集 {{ sampleCount }} 帧 · {{ currentTimeText }} / {{ durationText }}
+                            <span v-if="status" class="warn-text">({{ status }})</span>
+                        </div>
+                    </div>
+
+                    <!-- 操作按钮 -->
+                    <div class="action-row">
+                        <input type="file" accept="video/*" :disabled="phase === 'capturing' || phase === 'processing'"
+                            @change="onFileChange" class="file-input" />
+
+                        <button v-if="phase !== 'capturing' && phase !== 'processing'" class="btn btn-primary"
+                            :disabled="!videoLoaded || (config.useRoi && roi.w === 0)" @click="handleStartClick">
+                            ▶ 开始分析
+                        </button>
+
+                        <button v-if="phase === 'capturing'" class="btn btn-danger" @click="stopAndProcess">
+                            ■ 停止分析并保存
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 日志输出卡片 -->
+                <div class="card log-card">
+                    <div class="card-header">运行日志</div>
+                    <div ref="logContainer" class="log-content">
+                        <div v-if="logs.length === 0" class="log-empty">暂无日志输出…</div>
+                        <div v-for="(line, i) in logs" :key="i" :class="line.cls">
+                            {{ line.msg }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================= 右侧：配置区 ================= -->
+            <div class="right-column">
+                <!-- Howl 设备连接配置卡片 -->
+                <div class="card">
+                    <div class="card-header">
+                        <span>🔗 Howl 设备连接</span>
+                        <label style="font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
+                            <input type="checkbox" v-model="howlConfig.howlEnabled" /> 启用
+                        </label>
+                    </div>
+
+                    <div class="setting-group" v-if="howlConfig.howlEnabled">
+                        <div class="input-group">
+                            <label>服务器地址 (Server URL):</label>
+                            <input type="text" v-model="howlConfig.serverAddress" placeholder="http://127.0.0.1" />
+                        </div>
+                        <div class="input-group" style="margin-top: 8px;">
+                            <label>端口 (Port):</label>
+                            <input type="number" v-model.number="howlConfig.port" placeholder="4695" />
+                        </div>
+                        <div class="input-group" style="margin-top: 8px;">
+                            <label>授权密钥 (Howl Key 可选):</label>
+                            <input type="text" v-model="howlConfig.howlKey" placeholder="请输入密钥..." />
+                        </div>
+                        <button class="btn btn-primary btn-small" style="margin-top: 12px; width: 100%;"
+                            @click="saveHowlConfig">
+                            保存连接设置
+                        </button>
+                    </div>
+                    <div v-else class="tip-text">未启用 Howl 服务。勾选“启用”以配置连接并推送脚本。</div>
+                </div>
+                <!-- 网页监听器卡片 -->
+                <div class="card">
+                    <div class="card-header">
+                        <span>网页视频监听器 ({{ listeners.length }})</span>
+                        <button v-if="!isEditing" class="btn btn-small" @click="startAddListener">+ 添加</button>
+                    </div>
+
+                    <!-- 编辑区 -->
+                    <div v-if="isEditing" class="listener-config">
+                        <div class="input-group">
+                            <label>URL 匹配：</label>
+                            <input type="text" v-model="editingListener.url" placeholder="例如: *youtube.com*" />
+                        </div>
+                        <div class="input-group">
+                            <label>Video 选择器：</label>
+                            <input type="text" v-model="editingListener.videoSelector" placeholder="video" />
+                        </div>
+                        <div class="input-group">
+                            <label>Title 选择器：</label>
+                            <input type="text" v-model="editingListener.titleSelector" placeholder="title" />
+                        </div>
+                        <div class="btn-row">
+                            <button class="btn btn-primary flex-1" @click="saveListener">保存</button>
+                            <button class="btn btn-secondary flex-1" @click="isEditing = false">取消</button>
+                        </div>
+                    </div>
+
+                    <!-- 规则列表 -->
+                    <div v-if="!isEditing && listeners.length > 0" class="listener-list">
+                        <div v-for="item in listeners" :key="item.id" class="listener-item"
+                            :class="{ 'is-matched': matchedListenerIds.includes(item.id) }">
+                            <div class="item-info">
+                                <div class="item-url" :title="item.url">{{ item.url }}</div>
+                                <div class="item-status">
+                                    <span v-if="matchedListenerIds.includes(item.id)" class="text-success">✅ 已匹配</span>
+                                    <span v-else class="text-muted">未匹配</span>
+                                </div>
+                            </div>
+                            <div class="item-actions">
+                                <button class="btn btn-small btn-primary"
+                                    :disabled="phase === 'capturing' || phase === 'processing'"
+                                    @click="loadNetworkVideo(item, true)">抓取</button>
+                                <button class="btn btn-small" @click="editListener(item)">改</button>
+                                <button class="btn btn-small btn-danger-outline"
+                                    @click="deleteListener(item.id)">删</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div v-else-if="!isEditing && listeners.length === 0" class="empty-tips">暂无规则，点击右上角添加。</div>
+
+                    <div class="current-url-debug">
+                        当前页面: {{ currentPageUrl || '无法获取' }}
+                    </div>
+                </div>
+
+                <!-- 光流设置卡片 -->
+                <div class="card">
+                    <div class="card-header">分析参数设置</div>
+
+                    <div class="setting-group">
+                        <label class="setting-label">全局运动平衡：</label>
+                        <select v-model="config.balanceMode" class="select-input" :disabled="phase === 'capturing'">
+                            <option value="none">不处理 (None)</option>
+                            <option value="mean">均值法 (Mean)</option>
+                            <option value="median">中位数法 (Median)</option>
+                        </select>
+                        <div class="tip-text">💡 {{ balanceTip }}</div>
+                    </div>
+
+                    <div class="setting-group checkbox-group">
+                        <label>
+                            <input type="checkbox" v-model="config.useRoi" @change="toggleRoiMode"
+                                :disabled="phase === 'capturing'" />
+                            <strong>框选特定区域 (ROI)</strong>
+                        </label>
+                        <button v-if="config.useRoi && roi.w > 0" @click="clearRoi" class="btn btn-small">重新框选</button>
+                    </div>
+
+                    <div class="setting-group checkbox-group">
+                        <label><input type="checkbox" v-model="config.showAdvanced" /> 显示高级设置</label>
+                    </div>
+
+                    <fieldset v-if="config.showAdvanced" class="advanced-settings">
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>去趋势窗口 (秒):</label>
+                                <input type="number" step="0.1" v-model.number="config.detrendWindow"
+                                    class="number-input" />
+                            </div>
+                            <div class="tip-text">💡 消除镜头平移带来的低频漂移。越长越关注慢动作 (推荐 1.5-3.0)。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>归一化窗口 (秒):</label>
+                                <input type="number" step="0.1" v-model.number="config.normWindow"
+                                    class="number-input" />
+                            </div>
+                            <div class="tip-text">💡 局部拉伸信号。越短越容易放大微小动作 (推荐 3.0-5.0)。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>峰值阈值:</label>
+                                <input type="number" step="0.01" v-model.number="config.peakThreshold"
+                                    class="number-input" />
+                            </div>
+                            <div class="tip-text">💡 过滤微小抖动。越大越平滑，越小细节越多 (推荐 0.01-0.05)。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>最小关键帧间隔 (毫秒):</label>
+                                <input type="number" step="10" v-model.number="config.minKeyframeIntervalMs"
+                                    class="number-input" />
+                            </div>
+                            <div class="tip-text">💡 防止动作过密。越大动作越舒缓 (推荐 50-100)。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label><input type="checkbox" v-model="config.enableKeyframeReduction" /> 提取关键帧</label>
+                            </div>
+                            <div class="tip-text">💡 开启后只保留波峰波谷；关闭则输出所有帧（文件极大）。</div>
+                        </div>
+                    </fieldset>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= 底部：脚本库 ================= -->
+        <div class="card script-library">
+            <div class="card-header">📁 本地脚本库 (共 {{ scriptLibrary.length }} 个)</div>
+            <table class="library-table">
+                <thead>
+                    <tr>
+                        <th>脚本名称</th>
+                        <th>生成时间</th>
+                        <th style="width: 120px; text-align: center;">操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="s in paginatedScripts" :key="s.id">
+                        <td class="title-cell" :title="s.title">{{ s.title }}</td>
+                        <td class="time-cell">{{ formatDate(s.createdAt) }}</td>
+                        <td class="action-cell">
+                            <!-- 👇 新增一层 div 专门做 flex 排版 -->
+                            <div class="action-buttons">
+                                <button class="btn btn-small" style="background: #0288d1; border-color: #039be5;"
+                                    @click="pushToHowl(s)">推送</button>
+                                <button class="btn btn-small btn-primary" @click="downloadScript(s)">下载</button>
+                                <button class="btn btn-small btn-danger-outline" @click="deleteScript(s.id)">删除</button>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr v-if="scriptLibrary.length === 0">
+                        <td colspan="3" class="empty-cell">暂无保存的脚本，完成一次分析即可存入。</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="pagination" v-if="totalPages > 1">
+                <button class="btn btn-small" :disabled="currentPage === 1" @click="currentPage--">上一页</button>
+                <span>{{ currentPage }} / {{ totalPages }}</span>
+                <button class="btn btn-small" :disabled="currentPage === totalPages" @click="currentPage++">下一页</button>
+            </div>
+        </div>
+    </div>
+</template>
+
+<script setup>
+// === 逻辑部分与原版完全保持一致 ===
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import * as oflowPkg from 'oflow'
+import Hls from 'hls.js'
+import {
+    DEFAULT_CONFIG,
+    trapezoidalIntegrate,
+    detrendAndNormalizeWindow,
+    extractLocalExtrema,
+    buildFunscript,
+} from '../utils/funscript'
+
+const VideoFlow =
+    oflowPkg.VideoFlow ||
+    (oflowPkg.default && oflowPkg.default.VideoFlow) ||
+    oflowPkg.default
+
+const CONFIG_STORAGE_KEY = 'funscript_generator_config_v3'
+const getInitialConfig = () => {
+    const baseConfig = { ...DEFAULT_CONFIG, showAdvanced: true, balanceMode: 'mean', useRoi: false }
+    try {
+        const saved = localStorage.getItem(CONFIG_STORAGE_KEY)
+        if (saved) return Object.assign(baseConfig, JSON.parse(saved))
+    } catch (e) { }
+    return baseConfig
+}
+const config = reactive(getInitialConfig())
+watch(() => config, (newConfig) => {
+    try { localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(newConfig)) } catch (e) { }
+}, { deep: true })
+
+const listeners = ref([])
+const isEditing = ref(false)
+const editingListener = reactive({ id: '', url: '', videoSelector: 'video', titleSelector: 'title' })
+const matchedListenerIds = ref([])
+const currentPageUrl = ref('')
+const LISTENER_STORAGE_KEY = 'funscript_listeners_list'
+let hasAutoTriggered = false
+
+function handleRuntimeMessage(message, sender, sendResponse) {
+    if (message.type !== 'video-info' && message.type !== 'get-xv-info') return
+    let infoArray = []
+    if (Array.isArray(message.data)) infoArray = message.data
+    else if (message.data && Array.isArray(message.data.data)) infoArray = message.data.data
+    else if (message.data && message.data.videoUrl) infoArray = [message.data]
+    if (infoArray.length === 0) return
+
+    let targetInfo = infoArray[0]
+    if (infoArray.length > 1) {
+        let promptMsg = '检测到多个视频源，请输入要加载的序号：\n'
+        infoArray.forEach((info, i) => {
+            promptMsg += `${i + 1}. ${info.videoTitle || '视频'} (清晰度: ${info.quality || '未知'}, 格式: ${info.format || '未知'})\n`
+        })
+        const selection = prompt(promptMsg, '1')
+        if (selection === null) return
+        const index = parseInt(selection) - 1
+        if (index >= 0 && index < infoArray.length) targetInfo = infoArray[index]
+        else { alert('输入错误，已取消加载。'); return }
+    } else {
+        const userConfirm = confirm(`检测到网页视频：\n标题: ${targetInfo.videoTitle || '未命名'}\n清晰度: ${targetInfo.quality || '未知'}\n格式: ${targetInfo.format || '未知'}\n\n是否加载到分析器？`)
+        if (!userConfirm) return
+    }
+    if (targetInfo && targetInfo.videoUrl) {
+        let info = message.pageInfo;
+        if (info) {
+            chrome.runtime.sendMessage({
+                action: 'set-hls-headers',
+                info
+            }, (response) => {
+                if (response && response.success) {
+                    addLog('防盗链请求头规则已更新', 'good')
+
+                    applyNetworkVideo(targetInfo.videoUrl, targetInfo.videoTitle || '网页视频')
+                    addLog(`接收到外部推送的视频: ${targetInfo.videoTitle}`, 'good')
+                } else {
+                    applyNetworkVideo(targetInfo.videoUrl, targetInfo.videoTitle || '网页视频')
+                    addLog(`接收到外部推送的视频: ${targetInfo.videoTitle}`, 'good')
+                }
+            })
+        } else {
+            applyNetworkVideo(targetInfo.videoUrl, targetInfo.videoTitle || '网页视频')
+            addLog(`接收到外部推送的视频: ${targetInfo.videoTitle}`, 'good')
+        }
+    }
+}
+
+function loadListenerConfig() {
+    try {
+        const saved = localStorage.getItem(LISTENER_STORAGE_KEY)
+        if (saved) {
+            listeners.value = JSON.parse(saved)
+            if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
+        }
+    } catch (e) { }
+    checkCurrentPage()
+}
+
+function saveListenerConfig() { localStorage.setItem(LISTENER_STORAGE_KEY, JSON.stringify(listeners.value)) }
+function startAddListener() { isEditing.value = true; editingListener.id = Date.now().toString(); editingListener.url = ''; editingListener.videoSelector = 'video'; editingListener.titleSelector = 'title' }
+function editListener(item) { isEditing.value = true; Object.assign(editingListener, item) }
+function deleteListener(id) { if (confirm('确定删除该监听规则吗？')) { listeners.value = listeners.value.filter(l => l.id !== id); saveListenerConfig(); checkCurrentPage() } }
+
+function saveListener() {
+    if (!editingListener.url) { alert('URL 匹配规则不能为空'); return }
+    const index = listeners.value.findIndex(l => l.id === editingListener.id)
+    if (index !== -1) listeners.value[index] = { ...editingListener }
+    else listeners.value.push({ ...editingListener })
+    saveListenerConfig(); isEditing.value = false; checkCurrentPage(); addLog('监听规则已保存', 'good')
+}
+
+async function checkCurrentPage() {
+    if (listeners.value.length === 0) { matchedListenerIds.value = []; return }
+    let pageUrl = ''
+    if (typeof chrome !== 'undefined' && chrome.tabs) {
+        try { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); if (tab && tab.url) pageUrl = tab.url } catch (e) { }
+    } else { pageUrl = window.location.href }
+    currentPageUrl.value = pageUrl
+    if (!pageUrl) { matchedListenerIds.value = []; return }
+
+    const matches = []
+    for (const item of listeners.value) {
+        if (!item.url) continue
+        let isMatch = false
+        if (item.url.includes('*')) {
+            const pattern = item.url.replace(/\*/g, '.*')
+            try { isMatch = new RegExp(`^${pattern}$`, 'i').test(pageUrl) } catch (e) { }
+        } else { isMatch = pageUrl.toLowerCase().includes(item.url.toLowerCase()) }
+        if (isMatch) matches.push(item.id)
+    }
+    matchedListenerIds.value = matches
+
+    if (!hasAutoTriggered && matches.length > 0) {
+        hasAutoTriggered = true
+        const matchedItem = listeners.value.find(l => l.id === matches[0])
+        if (matchedItem) { addLog('检测到匹配的规则，正在自动尝试抓取视频…', 'good'); setTimeout(() => loadNetworkVideo(matchedItem, false), 500) }
+    }
+}
+
+async function loadNetworkVideo(listenerItem, isManual = true) {
+    const isMatched = matchedListenerIds.value.includes(listenerItem.id)
+    if (!isMatched && isManual) {
+        if (!confirm(`当前网页URL未匹配规则 "${listenerItem.url}"\n\n是否仍要尝试强制抓取？`)) return;
+    }
+    addLog(`正在使用规则 "${listenerItem.url}" 抓取视频…`)
+
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.scripting) {
+        try {
+            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+            if (!tab) throw new Error('未找到活动标签页')
+            const results = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: (videoSel, titleSel) => {
+                    let videoSrc = ''; let titleText = document.title
+                    const videoEl = document.querySelector(videoSel)
+                    if (videoEl) {
+                        videoSrc = videoEl.currentSrc || videoEl.src
+                        if (!videoSrc) { const sourceEl = videoEl.querySelector('source'); if (sourceEl) videoSrc = sourceEl.src }
+                    }
+                    const titleEl = document.querySelector(titleSel)
+                    if (titleEl) titleText = titleEl.textContent.trim()
+                    return { videoSrc, titleText }
+                },
+                args: [listenerItem.videoSelector, listenerItem.titleSelector]
+            })
+            if (results && results[0] && results[0].result) {
+                const { videoSrc, titleText } = results[0].result
+                if (videoSrc) applyNetworkVideo(videoSrc, titleText)
+                else addLog('当前页面未找到匹配的视频源，请检查选择器。', 'warn')
+            }
+        } catch (e) { addLog(`抓取失败: ${e.message}`, 'warn') }
+    } else {
+        const videoEl = document.querySelector(listenerItem.videoSelector)
+        const titleEl = document.querySelector(listenerItem.titleSelector)
+        const videoSrc = videoEl ? (videoEl.currentSrc || videoEl.src) : ''
+        const titleText = titleEl ? titleEl.textContent.trim() : document.title
+        if (videoSrc) applyNetworkVideo(videoSrc, titleText)
+        else addLog('未找到视频元素', 'warn')
+    }
+}
+
+function applyNetworkVideo(src, title) {
+    resetAll()
+    phase.value = 'loading'
+
+    videoTitle = title.replace(/[\\/:*?"<>|]/g, '_') + '.funscript'
+    currentUrl = src
+
+    addLog(`成功获取视频源: ${src.substring(0, 50)}...`, 'good')
+    addLog(`标题: ${title}`, 'good')
+
+    const videoEl = videoRef.value
+
+    // 判断是否为 HLS 流（通常以 .m3u8 结尾，或 URL 包含 m3u8）
+    const isHls = src.includes('.m3u8') || src.includes('m3u8')
+
+    if (isHls) {
+        if (Hls.isSupported()) {
+            addLog('检测到 HLS 流，正在使用 hls.js 加载...', 'good')
+
+            // 如果之前有 hls 实例，先销毁，防止内存泄漏和冲突[reference:5]
+            if (hls) {
+                hls.destroy()
+                hls = null
+            }
+
+            hls = new Hls({
+                // 可以在这里配置 hls.js 参数，例如：
+                enableWorker: true, // 在 Web Worker 中运行，提升性能
+            })
+
+            hls.loadSource(src)
+            hls.attachMedia(videoEl)
+
+            // 监听错误
+            hls.on(Hls.Events.ERROR, function (event, data) {
+                if (data.fatal) {
+                    switch (data.type) {
+                        case Hls.ErrorTypes.NETWORK_ERROR:
+                            addLog('HLS 网络错误，尝试恢复...', 'warn')
+                            hls.startLoad()
+                            break
+                        case Hls.ErrorTypes.MEDIA_ERROR:
+                            addLog('HLS 媒体错误，尝试恢复...', 'warn')
+                            hls.recoverMediaError()
+                            break
+                        default:
+                            addLog(`HLS 无法恢复的错误: ${data.type}`, 'warn')
+                            hls.destroy()
+                            break
+                    }
+                }
+            })
+        } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+            // 原生支持 HLS 的浏览器（如 Safari）[reference:6]
+            addLog('浏览器原生支持 HLS 播放', 'good')
+            videoEl.src = src + (src.includes('?') ? '&' : '?') + '_t=' + Date.now()
+        } else {
+            addLog('当前浏览器不支持 HLS 播放', 'warn')
+            phase.value = 'error'
+        }
+    } else {
+        // 普通视频文件 (mp4, webm 等)
+        addLog('正在加载普通视频文件...', 'good')
+        videoEl.src = src
+        videoEl.load()
+    }
+}
+
+const videoRef = ref(null)
+const videoWrapperRef = ref(null)
+const canvasRef = ref(null)
+const logContainer = ref(null)
+const status = ref('')
+const logs = ref([])
+const videoLoaded = ref(false)
+
+let flow = null
+let hls = null
+let motionSamples = []
+let currentUrl = ''
+let isCapturing = false
+let videoTitle = ''
+
+const roi = reactive({ x: 0, y: 0, w: 0, h: 0 })
+let isDrawing = false; let startX = 0; let startY = 0;
+
+const phase = ref('idle')
+const progress = ref(0)
+const sampleCount = ref(0)
+const currentTimeText = ref('0:00')
+const durationText = ref('0:00')
+
+const scriptLibrary = ref([])
+const currentPage = ref(1)
+const pageSize = 10
+
+const totalPages = computed(() => Math.ceil(scriptLibrary.value.length / pageSize) || 1)
+const paginatedScripts = computed(() => {
+    const start = (currentPage.value - 1) * pageSize
+    return scriptLibrary.value.slice(start, start + pageSize)
+})
+
+const balanceTip = computed(() => {
+    const tips = {
+        none: '固定机位首选：镜头完全静止时，原汁原味保留所有运动。',
+        mean: '常规平移首选：适合缓慢摇镜头，但画面有巨大物体移动时，背景容易被错误地反向抵消。',
+        median: '特写镜头首选：不受画面中大面积剧烈运动物体的影响，精准提取“大多数网格（通常为背景）”的运动方向。'
+    }
+    return tips[config.balanceMode] || ''
+})
+
+const phaseLabel = computed(() => {
+    switch (phase.value) {
+        case 'loading': return '加载视频…'
+        case 'ready': return '请点击“开始分析”'
+        case 'capturing': return status.value || '光流采集中'
+        case 'processing': return '信号处理中…'
+        case 'done': return '已完成并保存'
+        case 'error': return '出错了'
+        default: return '等待选择视频'
+    }
+})
+
+function fmtTime(sec) {
+    if (!isFinite(sec) || sec < 0) return '0:00'
+    const m = Math.floor(sec / 60); const s = Math.floor(sec % 60)
+    return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function formatDate(timestamp) {
+    if (!timestamp) return ''
+    const d = new Date(timestamp)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function addLog(msg, cls = '') {
+    logs.value.push({ msg, cls })
+    if (logs.value.length > 500) logs.value.shift()
+    nextTick(() => { if (logContainer.value) logContainer.value.scrollTop = logContainer.value.scrollHeight })
+}
+
+function cleanupFlow() {
+    if (flow) { try { flow.stopCapture() } catch (_) { } flow = null }
+    isCapturing = false
+}
+
+function resetAll() {
+    cleanupFlow()
+
+    // 销毁 hls 实例
+    if (hls) {
+        hls.destroy()
+        hls = null
+    }
+
+    if (currentUrl && currentUrl.startsWith('blob:')) URL.revokeObjectURL(currentUrl)
+    currentUrl = ''; videoLoaded.value = false; motionSamples = []; status.value = ''; logs.value = []; progress.value = 0
+    sampleCount.value = 0; currentTimeText.value = '0:00'; durationText.value = '0:00'; videoTitle = ''
+    roi.x = 0; roi.y = 0; roi.w = 0; roi.h = 0
+    if (canvasRef.value) {
+        const ctx = canvasRef.value.getContext('2d')
+        ctx.clearRect(0, 0, canvasRef.value.width, canvasRef.value.height)
+    }
+}
+
+function loadLibrary() {
+    try {
+        const raw = localStorage.getItem('funscript_library')
+        if (raw) { scriptLibrary.value = JSON.parse(raw); scriptLibrary.value.sort((a, b) => b.createdAt - a.createdAt) }
+    } catch (e) { }
+}
+
+function saveLibrary() {
+    localStorage.setItem('funscript_library', JSON.stringify(scriptLibrary.value))
+    if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
+}
+
+function deleteScript(id) {
+    if (confirm('确定要删除该脚本吗？此操作不可恢复。')) {
+        scriptLibrary.value = scriptLibrary.value.filter(s => s.id !== id)
+        saveLibrary(); addLog('已从本地脚本库删除。')
+    }
+}
+
+function downloadScript(script) {
+    const blob = new Blob([script.content], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = script.title; a.click(); URL.revokeObjectURL(url)
+}
+
+function toggleRoiMode() {
+    if (config.useRoi) { if (videoRef.value && !videoRef.value.paused) videoRef.value.pause(); nextTick(initCanvas) }
+    else clearRoi()
+}
+
+function initCanvas() {
+    const canvas = canvasRef.value; const video = videoRef.value
+    if (!canvas || !video) return
+    const rect = video.getBoundingClientRect()
+    canvas.width = rect.width; canvas.height = rect.height
+    canvas.style.width = `${rect.width}px`; canvas.style.height = `${rect.height}px`
+    drawRect()
+}
+
+function getMousePos(evt) {
+    const rect = canvasRef.value.getBoundingClientRect()
+    return { x: evt.clientX - rect.left, y: evt.clientY - rect.top }
+}
+
+function startDraw(e) {
+    if (phase.value !== 'ready') return
+    isDrawing = true
+    const pos = getMousePos(e); startX = pos.x; startY = pos.y
+}
+
+function drawing(e) {
+    if (!isDrawing) return
+    const pos = getMousePos(e); const currentX = pos.x; const currentY = pos.y
+    const canvas = canvasRef.value; const ctx = canvas.getContext('2d')
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = 'rgba(79, 195, 247, 0.3)'; ctx.strokeStyle = '#4fc3f7'; ctx.lineWidth = 2
+    ctx.beginPath(); ctx.rect(Math.min(startX, currentX), Math.min(startY, currentY), Math.abs(currentX - startX), Math.abs(currentY - startY))
+    ctx.fill(); ctx.stroke()
+}
+
+function endDraw(e) {
+    if (!isDrawing) return
+    isDrawing = false
+    const pos = getMousePos(e); const endX = pos.x; const endY = pos.y
+    const domW = Math.abs(endX - startX); const domH = Math.abs(endY - startY)
+    if (domW < 10 || domH < 10) { clearRoi(); return }
+    const video = videoRef.value
+    const scaleX = video.videoWidth / video.getBoundingClientRect().width
+    const scaleY = video.videoHeight / video.getBoundingClientRect().height
+    roi.x = Math.min(startX, endX) * scaleX; roi.y = Math.min(startY, endY) * scaleY
+    roi.w = domW * scaleX; roi.h = domH * scaleY
+    addLog(`已框选区域: 宽高 ${Math.round(roi.w)}x${Math.round(roi.h)}，可以点击“开始分析”`, 'good')
+}
+
+function drawRect() {
+    const canvas = canvasRef.value; const video = videoRef.value
+    if (!canvas || !video || roi.w <= 0 || roi.h <= 0) return
+    const domRect = video.getBoundingClientRect()
+    const scaleX = domRect.width / video.videoWidth; const scaleY = domRect.height / video.videoHeight
+    const domX = roi.x * scaleX; const domY = roi.y * scaleY
+    const domW = roi.w * scaleX; const domH = roi.h * scaleY
+    const ctx = canvas.getContext('2d')
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = 'rgba(79, 195, 247, 0.3)'; ctx.strokeStyle = '#4fc3f7'; ctx.lineWidth = 2
+    ctx.beginPath(); ctx.rect(domX, domY, domW, domH); ctx.fill(); ctx.stroke()
+}
+
+function clearRoi() {
+    roi.x = 0; roi.y = 0; roi.w = 0; roi.h = 0
+    if (canvasRef.value) {
+        const ctx = canvasRef.value.getContext('2d')
+        ctx.clearRect(0, 0, canvasRef.value.width, canvasRef.value.height)
+    }
+}
+
+function onFileChange(e) {
+    const file = e.target.files && e.target.files[0]
+    if (!file) return
+    resetAll(); phase.value = 'loading'
+    videoTitle = file.name.replace(/\.[^/.]+$/, "") + '.funscript'
+    currentUrl = URL.createObjectURL(file)
+    videoRef.value.src = currentUrl; videoRef.value.load()
+}
+
+function onLoadedMetadata() {
+    const v = videoRef.value
+    videoLoaded.value = true; durationText.value = fmtTime(v.duration)
+    addLog(`视频加载完成，时长 ${v.duration.toFixed(2)}s，分辨率 ${v.videoWidth}×${v.videoHeight}`)
+    phase.value = 'ready'
+    if (config.useRoi) nextTick(initCanvas)
+}
+
+function handleStartClick() {
+    if (!videoLoaded.value) return
+    if (config.useRoi && roi.w === 0) { addLog('请先在视频上框选要检测的区域。', 'warn'); return }
+    startFlow()
+}
+
+function startFlow() {
+    if (!VideoFlow) { addLog('oflow 模块加载失败', 'warn'); phase.value = 'error'; return }
+    phase.value = 'capturing'; isCapturing = true; progress.value = 0; status.value = ''
+    addLog('开始分析光流…')
+    if (config.useRoi) addLog(`仅检测 ROI 区域: X:${Math.round(roi.x)} Y:${Math.round(roi.y)} W:${Math.round(roi.w)} H:${Math.round(roi.h)}`, 'good')
+    addLog(`全局运动平衡模式: ${config.balanceMode}`, 'good')
+
+    flow = new VideoFlow(videoRef.value)
+    flow.onCalculated(handleCalculated)
+    flow.startCapture()
+    videoRef.value.play().catch(() => { status.value = '请手动点击播放'; addLog('自动播放被浏览器阻止，请手动点击视频播放。', 'warn') })
+}
+
+function handleEnded() { if (!isCapturing) return; addLog('视频正常播放结束', 'good'); finishAndSave() }
+function handlePause() { if (!isCapturing) return; status.value = '视频已暂停'; addLog('视频已暂停，等待恢复…', 'warn') }
+function handleWaiting() { if (!isCapturing) return; status.value = '视频缓冲中…' }
+function handlePlaying() { if (!isCapturing) return; status.value = ''; addLog('视频恢复播放，继续采集…', 'good') }
+function stopAndProcess() {
+    if (!isCapturing) return
+    addLog('已手动停止采集，将使用已采集的数据生成脚本。')
+    if (videoRef.value) { try { videoRef.value.pause() } catch (_) { } }
+    finishAndSave()
+    videoRef.value.stop()
+}
+
+function handleCalculated(direction) {
+    const v = videoRef.value
+    if (!v || v.paused || v.ended || v.readyState < 3) return
+    const tMs = v.currentTime * 1000
+    let velocity = 0
+
+    if (direction.zones && direction.zones.length > 0) {
+        let maxAbsSpeed = 0; let validZonesCount = 0
+        let bgU = 0; let bgV = 0
+        if (config.balanceMode === 'mean') { bgU = direction.u; bgV = direction.v }
+        else if (config.balanceMode === 'median') {
+            const uArr = direction.zones.map(z => z.u).sort((a, b) => a - b)
+            const vArr = direction.zones.map(z => z.v).sort((a, b) => a - b)
+            bgU = uArr[Math.floor(uArr.length / 2)]; bgV = vArr[Math.floor(vArr.length / 2)]
+        }
+
+        for (const z of direction.zones) {
+            if (config.useRoi && roi.w > 0 && roi.h > 0) {
+                if (z.x < roi.x || z.x > roi.x + roi.w || z.y < roi.y || z.y > roi.y + roi.h) continue
+            }
+            validZonesCount++
+            const du = z.u - bgU; const dv = z.v - bgV
+            const absU = Math.abs(du); const absV = Math.abs(dv)
+            const speed = absV > absU ? dv : du; const absSpeed = Math.max(absU, absV)
+            if (absSpeed > maxAbsSpeed) { maxAbsSpeed = absSpeed; velocity = speed }
+        }
+        if (config.useRoi && validZonesCount === 0) velocity = 0
+    } else {
+        velocity = Math.abs(direction.v) > Math.abs(direction.u) ? direction.v : direction.u
+    }
+
+    const last = motionSamples[motionSamples.length - 1]
+    if (!last || tMs > last.t + 1) motionSamples.push({ t: tMs, magnitude: velocity })
+
+    const dur = v.duration
+    if (isFinite(dur) && dur > 0) progress.value = Math.min(99.9, (v.currentTime / dur) * 100)
+    currentTimeText.value = fmtTime(v.currentTime)
+    sampleCount.value = motionSamples.length
+}
+
+function finishAndSave() {
+    if (!isCapturing) return
+    cleanupFlow()
+    phase.value = 'processing'; progress.value = 100; status.value = ''
+    addLog(`采集完成，采样帧数 ${motionSamples.length}`)
+    if (motionSamples.length < 3) { addLog('采样帧数不足，无法生成脚本。', 'warn'); phase.value = 'error'; return }
+
+    motionSamples.sort((a, b) => a.t - b.t)
+    const integral = trapezoidalIntegrate(motionSamples)
+    const normalized = detrendAndNormalizeWindow(integral, config.detrendWindow, config.normWindow)
+
+    let keyframes = []
+    if (config.enableKeyframeReduction) keyframes = extractLocalExtrema(normalized, config.peakThreshold, config.minKeyframeIntervalMs)
+    else keyframes = normalized
+
+    addLog(`提取到 ${keyframes.length} 个关键帧`, keyframes.length > 0 ? 'good' : 'warn')
+    if (keyframes.length === 0) { phase.value = 'error'; return }
+
+    const funscript = buildFunscript(keyframes, videoRef.value.duration, config.posMin, config.posMax, videoTitle)
+    const jsonStr = JSON.stringify(funscript, null, 2)
+
+    const existingIndex = scriptLibrary.value.findIndex(s => s.title === videoTitle)
+    if (existingIndex !== -1) {
+        if (confirm(`已存在同名脚本 "${videoTitle}"，是否覆盖？\n点击“确定”覆盖旧文件，点击“取消”放弃保存本次结果。`)) {
+            scriptLibrary.value[existingIndex].content = jsonStr
+            scriptLibrary.value[existingIndex].createdAt = Date.now()
+            const item = scriptLibrary.value.splice(existingIndex, 1)[0]
+            scriptLibrary.value.unshift(item)
+            addLog(`已覆盖同名脚本 "${videoTitle}"。`, 'good')
+        } else {
+            addLog('已取消保存。', 'warn'); phase.value = 'done'; return
+        }
+    } else {
+        scriptLibrary.value.unshift({ id: Date.now().toString() + Math.random().toString(36).substring(2), title: videoTitle, content: jsonStr, createdAt: Date.now() })
+        addLog(`已成功存入本地库 "${videoTitle}"。`, 'good')
+    }
+
+    saveLibrary(); currentPage.value = 1; phase.value = 'done'
+}
+
+onMounted(() => {
+    loadLibrary(); loadListenerConfig(); fetchHowlConfig();
+    if (typeof chrome !== 'undefined' && chrome.runtime) chrome.runtime.onMessage.addListener(handleRuntimeMessage)
+})
+
+onBeforeUnmount(() => {
+    cleanupFlow()
+    if (currentUrl && currentUrl.startsWith('blob:')) URL.revokeObjectURL(currentUrl)
+    if (typeof chrome !== 'undefined' && chrome.runtime) chrome.runtime.onMessage.removeListener(handleRuntimeMessage)
+})
+
+// Howl 连接配置
+const howlConfig = reactive({
+    serverAddress: 'http://127.0.0.1',
+    port: 4695,
+    howlKey: '',
+    howlEnabled: true
+});
+
+// 获取配置 (在 onMounted 中调用)
+function fetchHowlConfig() {
+    if (typeof chrome !== 'undefined' && chrome.runtime) {
+        chrome.runtime.sendMessage({ action: 'get_config' }, (response) => {
+            if (response && response.success && response.data) {
+                Object.assign(howlConfig, response.data);
+            }
+        });
+    }
+}
+
+// 保存配置
+function saveHowlConfig() {
+    if (typeof chrome !== 'undefined' && chrome.runtime) {
+        chrome.runtime.sendMessage({ action: 'update_config', ...howlConfig }, (response) => {
+            if (response && response.success) {
+                addLog('Howl 配置已保存', 'good');
+            } else {
+                addLog('Howl 配置保存失败', 'warn');
+            }
+        });
+    } else {
+        addLog('请在扩展环境中使用', 'warn');
+    }
+}
+
+// 推送脚本到设备
+function pushToHowl(script) {
+    if (typeof chrome !== 'undefined' && chrome.runtime) {
+        addLog(`正在推送脚本 "${script.title}" 到设备...`);
+        chrome.runtime.sendMessage({
+            action: 'load_funscript',
+            title: script.title,
+            funscriptContent: script.content
+        }, (response) => {
+            if (chrome.runtime.lastError) {
+                addLog(`推送失败: 无法连接到后台服务 (${chrome.runtime.lastError.message})`, 'warn');
+                return;
+            }
+            if (response && response.success) {
+                addLog(`✅ 成功推送 "${script.title}" 到设备`, 'good');
+            } else {
+                addLog(`❌ 推送失败: ${response?.error || '未知错误'}`, 'warn');
+            }
+        });
+    } else {
+        addLog('请将页面作为 Chrome 扩展运行以推送脚本', 'warn');
+    }
+}
+</script>
+<style>
+#app {
+    background: #121212;
+}
+</style>
+
+<style scoped>
+/* ================= 全局与布局 ================= */
+* {
+    box-sizing: border-box;
+}
+
+.app-container {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #e0e0e0;
+    min-height: 100vh;
+    padding: 24px;
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+.app-header {
+    margin-bottom: 24px;
+    border-bottom: 1px solid #333;
+    padding-bottom: 16px;
+}
+
+.app-header h1 {
+    margin: 0 0 8px 0;
+    font-size: 24px;
+    color: #4fc3f7;
+    font-weight: 600;
+}
+
+.app-header .subtitle {
+    font-size: 13px;
+    color: #888;
+}
+
+/* 网格布局：宽屏左右分栏 */
+/* 网格布局：宽屏左右分栏 */
+.main-grid {
+    display: grid;
+    /* 👇 将右侧从 380px 加宽到 460px（或者 480px），左侧保留自适应 */
+    grid-template-columns: minmax(0, 1fr) 460px;
+    gap: 24px;
+    margin-bottom: 24px;
+}
+
+@media (max-width: 1024px) {
+    .main-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.left-column {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.right-column {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+/* ================= 通用卡片样式 ================= */
+.card {
+    background: #1e1e1e;
+    border: 1px solid #333;
+    border-radius: 8px;
+    padding: 20px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+}
+
+.card-header {
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+    margin-bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #2a2a2a;
+    padding-bottom: 12px;
+}
+
+/* ================= 按钮与输入框通用 ================= */
+.btn {
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 8px 16px;
+    transition: all 0.2s;
+    font-family: inherit;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* 👇 新增这两行，强制按钮内部文字不换行，且不被 flex 容器挤压 */
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-primary {
+    background: #2e7d32;
+    color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+    background: #388e3c;
+}
+
+.btn-danger {
+    background: #c62828;
+    color: #fff;
+}
+
+.btn-danger:hover:not(:disabled) {
+    background: #d32f2f;
+}
+
+/* 原有按钮基础样式保持不变，在这之后添加以下代码 */
+
+/* 👇 强制覆盖红色边框与文字 */
+.btn-small.btn-danger-outline {
+    background: #c62828;
+    border: 1px solid #c62828;
+    color: #fff !important;
+}
+
+/* 👇 强制覆盖 Hover 状态（加入 !important 防止被 .btn-small 的 hover 覆盖） */
+.btn-small.btn-danger-outline:hover:not(:disabled) {
+    background: #e97575 !important;
+    border-color: #c62828 !important;
+    color: #fff !important;
+}
+
+.btn-secondary {
+    background: #424242;
+    color: #fff;
+}
+
+.btn-secondary:hover {
+    background: #505050;
+}
+
+.btn-small {
+    padding: 4px 10px;
+    font-size: 12px;
+    background: #333;
+    color: #ddd;
+    border: 1px solid #444;
+}
+
+.btn-small:hover:not(:disabled) {
+    background: #444;
+    border-color: #555;
+}
+
+.flex-1 {
+    flex: 1;
+}
+
+input[type="text"],
+select,
+input[type="number"] {
+    background: #2a2a2a;
+    border: 1px solid #444;
+    color: #fff;
+    padding: 8px 10px;
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+}
+
+input[type="text"]:focus,
+select:focus,
+input[type="number"]:focus {
+    border-color: #4fc3f7;
+}
+
+.file-input {
+    color: #aaa;
+    font-size: 13px;
+}
+
+/* ================= 左侧：视频与进度 ================= */
+.video-wrapper {
+    position: relative;
+    width: 100%;
+    background: #000;
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 300px;
+    border: 1px solid #333;
+}
+
+.preview {
+    width: 100%;
+    max-height: 600px;
+    object-fit: contain;
+    display: block;
+}
+
+.video-placeholder {
+    position: absolute;
+    color: #555;
+    font-size: 14px;
+}
+
+.roi-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    cursor: crosshair;
+    z-index: 20;
+}
+
+.video-mask {
+    position: absolute;
+    inset: 0;
+    background: transparent;
+    z-index: 10;
+    cursor: not-allowed;
+}
+
+.progress-wrap {
+    margin-top: 16px;
+}
+
+.progress-bar {
+    width: 100%;
+    height: 8px;
+    background: #2a2a2a;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #4fc3f7, #81c784);
+    transition: width 0.15s linear;
+}
+
+.progress-info {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    margin-top: 8px;
+    font-weight: bold;
+}
+
+.phase-label {
+    color: #4fc3f7;
+}
+
+.percent {
+    color: #81c784;
+}
+
+.progress-sub {
+    font-size: 12px;
+    color: #888;
+    margin-top: 4px;
+}
+
+.warn-text {
+    color: #ffb74d;
+    margin-left: 6px;
+}
+
+.action-row {
+    display: flex;
+    gap: 12px;
+    margin-top: 16px;
+    align-items: center;
+    background: #252525;
+    padding: 12px;
+    border-radius: 6px;
+}
+
+.action-row input[type="file"] {
+    flex: 1;
+}
+
+.action-row .btn {
+    min-width: 140px;
+}
+
+/* 日志区 */
+.log-card {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.log-content {
+    height: 200px;
+    overflow-y: auto;
+    background: #111;
+    border-radius: 4px;
+    padding: 12px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    border: 1px solid #2a2a2a;
+}
+
+.log-empty {
+    color: #555;
+    font-style: italic;
+}
+
+.log-content .good {
+    color: #81c784;
+}
+
+.log-content .warn {
+    color: #ffb74d;
+}
+
+/* ================= 右侧：配置与监听器 ================= */
+.listener-config {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.input-group label {
+    font-size: 12px;
+    color: #aaa;
+}
+
+.input-group input {
+    width: 100%;
+}
+
+.btn-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.listener-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.listener-item {
+    background: #252525;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.listener-item.is-matched {
+    border-color: #81c784;
+    background: rgba(129, 199, 132, 0.05);
+}
+
+.item-info {
+    flex: 1;
+    overflow: hidden;
+    margin-right: 12px;
+}
+
+.item-url {
+    font-size: 13px;
+    color: #ddd;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-bottom: 4px;
+    font-weight: 500;
+}
+
+.item-status {
+    font-size: 11px;
+}
+
+.text-success {
+    color: #81c784;
+    font-weight: bold;
+}
+
+.text-muted {
+    color: #666;
+}
+
+.item-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.empty-tips {
+    text-align: center;
+    font-size: 13px;
+    color: #666;
+    padding: 16px 0;
+}
+
+.current-url-debug {
+    margin-top: 16px;
+    font-size: 11px;
+    color: #555;
+    word-break: break-all;
+    border-top: 1px dashed #333;
+    padding-top: 12px;
+}
+
+/* 参数设置 */
+.setting-group {
+    margin-bottom: 16px;
+}
+
+.setting-label {
+    display: block;
+    font-size: 13px;
+    margin-bottom: 6px;
+    color: #ccc;
+}
+
+.select-input {
+    width: 100%;
+}
+
+.checkbox-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.checkbox-group label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.tip-text {
+    font-size: 12px;
+    color: #777;
+    margin-top: 6px;
+    line-height: 1.4;
+}
+
+.advanced-settings {
+    border: 1px solid #333;
+    padding: 16px;
+    border-radius: 6px;
+    background: #1a1a1a;
+    margin-top: 8px;
+}
+
+.setting-item {
+    margin-bottom: 16px;
+}
+
+.setting-item:last-child {
+    margin-bottom: 0;
+}
+
+.setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    font-size: 13px;
+}
+
+.number-input {
+    width: 80px;
+}
+
+/* ================= 底部：脚本库 ================= */
+.script-library {
+    margin-top: 0;
+}
+
+/* 确保卡片有圆角且内部内容不会溢出 */
+.card.script-library {
+    overflow: hidden;
+}
+
+.library-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    table-layout: fixed;
+    /* 固定布局，防止被内容撑破 */
+}
+
+.library-table th,
+.library-table td {
+    padding: 12px 16px;
+    text-align: left;
+    border-bottom: 1px solid #333;
+    vertical-align: middle;
+}
+
+.library-table th {
+    color: #aaa;
+    font-weight: 600;
+    background: #222;
+    font-size: 12px;
+    letter-spacing: 0.5px;
+}
+
+.library-table tr:hover td {
+    background: #2a2a2a;
+    transition: background 0.2s;
+}
+
+/* 定义三列的具体宽度 */
+.library-table th:nth-child(1) {
+    width: 50%;
+}
+
+.library-table th:nth-child(2) {
+    width: 25%;
+}
+
+.library-table th:nth-child(3) {
+    width: 25%;
+    min-width: 260px;
+    /* 👈 加大操作列最小宽度 */
+    text-align: center;
+}
+
+.title-cell {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #fff;
+}
+
+.time-cell {
+    color: #888;
+    font-size: 12px;
+}
+
+/* 👇 操作列及内部按钮容器 */
+.action-cell {
+    text-align: center;
+}
+
+.action-buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: nowrap;
+    /* 禁止按钮换行 */
+}
+
+/* 单独微调表格内按钮的内边距 */
+.action-buttons .btn {
+    padding: 6px 14px;
+    font-size: 12px;
+}
+
+.empty-cell {
+    text-align: center;
+    color: #666;
+    padding: 30px 0;
+}
+
+.pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 16px;
+    font-size: 13px;
+    color: #aaa;
+    margin-top: 16px;
+    padding-bottom: 16px;
+}
+</style>
