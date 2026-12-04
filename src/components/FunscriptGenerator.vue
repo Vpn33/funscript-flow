@@ -230,6 +230,23 @@
         <!-- ================= 底部：脚本库 ================= -->
         <div class="card script-library">
             <div class="card-header">📁 本地脚本库 (共 {{ scriptLibrary.length }} 个)</div>
+
+            <!-- 脚本编辑区 -->
+            <div v-if="isEditingScript" class="script-editor">
+                <div class="input-group">
+                    <label>脚本名称：</label>
+                    <input type="text" v-model="editingScript.title" placeholder="请输入脚本名称（作为文件名）" />
+                </div>
+                <div class="input-group">
+                    <label>脚本内容 (JSON)：</label>
+                    <textarea v-model="editingScript.content" class="script-content-input" spellcheck="false"></textarea>
+                </div>
+                <div class="btn-row">
+                    <button class="btn btn-primary flex-1" @click="saveScriptEdit">保存</button>
+                    <button class="btn btn-secondary flex-1" @click="cancelScriptEdit">取消</button>
+                </div>
+            </div>
+
             <table class="library-table">
                 <thead>
                     <tr>
@@ -248,6 +265,7 @@
                                 <button class="btn btn-small" style="background: #0288d1; border-color: #039be5;"
                                     @click="pushToHowl(s)">推送</button>
                                 <button class="btn btn-small btn-primary" @click="downloadScript(s)">下载</button>
+                                <button class="btn btn-small" @click="startEditScript(s)">编辑</button>
                                 <button class="btn btn-small btn-danger-outline" @click="deleteScript(s.id)">删除</button>
                             </div>
                         </td>
@@ -637,6 +655,47 @@ function downloadScript(script) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url; a.download = script.title; a.click(); URL.revokeObjectURL(url)
+}
+
+// 脚本编辑
+const isEditingScript = ref(false)
+const editingScript = reactive({ id: '', title: '', content: '' })
+
+function startEditScript(script) {
+    isEditingScript.value = true
+    editingScript.id = script.id
+    editingScript.title = script.title
+    editingScript.content = script.content
+}
+
+function cancelScriptEdit() {
+    isEditingScript.value = false
+    editingScript.id = ''; editingScript.title = ''; editingScript.content = ''
+}
+
+function saveScriptEdit() {
+    const title = editingScript.title.trim()
+    if (!title) { alert('脚本名称不能为空'); return }
+    if (!editingScript.content.trim()) { alert('脚本内容不能为空'); return }
+
+    try {
+        JSON.parse(editingScript.content)
+    } catch (e) {
+        alert(`脚本内容不是合法的 JSON：${e.message}`)
+        return
+    }
+
+    const target = scriptLibrary.value.find(s => s.id === editingScript.id)
+    if (!target) { alert('脚本不存在，可能已被删除'); cancelScriptEdit(); return }
+
+    const duplicated = scriptLibrary.value.some(s => s.id !== editingScript.id && s.title === title)
+    if (duplicated && !confirm(`已存在同名脚本 "${title}"，是否继续保存？`)) return
+
+    target.title = title
+    target.content = editingScript.content
+    saveLibrary()
+    addLog(`已更新脚本 "${title}"。`, 'good')
+    cancelScriptEdit()
 }
 
 function toggleRoiMode() {
@@ -1406,6 +1465,34 @@ input[type="number"]:focus {
 /* ================= 底部：脚本库 ================= */
 .script-library {
     margin-top: 0;
+}
+
+.script-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border-bottom: 1px solid #333;
+    background: #202020;
+}
+
+.script-content-input {
+    width: 100%;
+    min-height: 180px;
+    resize: vertical;
+    background: #2a2a2a;
+    border: 1px solid #444;
+    border-radius: 4px;
+    color: #fff;
+    padding: 8px 10px;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    outline: none;
+}
+
+.script-content-input:focus {
+    border-color: #4fc3f7;
 }
 
 /* 确保卡片有圆角且内部内容不会溢出 */
