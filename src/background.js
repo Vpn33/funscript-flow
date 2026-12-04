@@ -81,6 +81,56 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             .catch((err) => sendResponse({ success: false, error: err.message }));
         return true; // 保持异步消息通道
     }
+
+    // 缓存 content script 回传的网页视频信息，供后打开的扩展页面读取
+    if (message.type === 'video-info') {
+        if (!chrome.storage.session) return;
+        chrome.storage.session.set({
+            last_video_info: {
+                data: message.data,
+                pageInfo: message.pageInfo,
+                tabId: sender.tab?.id ?? null,
+                pageUrl: sender.tab?.url || '',
+                savedAt: Date.now(),
+            }
+        }).catch(() => { });
+        return;
+    }
+
+    // 扩展页面启动时读取缓存（只消费一次，5 分钟内且来源标签页仍存在）
+    if (message.type === 'get-last-video-info') {
+        if (!chrome.storage.session) {
+            sendResponse({ success: false });
+            return;
+        }
+        (async () => {
+            try {
+                const result = await chrome.storage.session.get('last_video_info');
+                const info = result.last_video_info;
+                if (!info || !info.data) {
+                    sendResponse({ success: false });
+                    return;
+                }
+                if (Date.now() - info.savedAt > 5 * 60 * 1000) {
+                    sendResponse({ success: false });
+                    return;
+                }
+                if (info.tabId != null) {
+                    try {
+                        await chrome.tabs.get(info.tabId);
+                    } catch (_) {
+                        sendResponse({ success: false });
+                        return;
+                    }
+                }
+                await chrome.storage.session.remove('last_video_info');
+                sendResponse({ success: true, info });
+            } catch (err) {
+                sendResponse({ success: false, error: err.message });
+            }
+        })();
+        return true; // 保持异步消息通道
+    }
 });
 
 // 默认配置
@@ -88,7 +138,8 @@ const DEFAULT_CONFIG = {
     serverAddress: 'http://127.0.0.1',
     port: 4695,
     howlKey: '',
-    howlEnabled: true
+    howlEnabled: true,
+    syncWithVideo: false
 };
 
 const REMOTE_PORT = 4695;
@@ -97,7 +148,7 @@ let currentConfig = { ...DEFAULT_CONFIG };
 // 从Chrome存储加载配置
 async function loadConfig() {
     return new Promise((resolve) => {
-        chrome.storage.sync.get(['serverAddress', 'howlKey', 'howlEnabled'], (result) => {
+        chrome.storage.sync.get(['serverAddress', 'howlKey', 'howlEnabled', 'syncWithVideo'], (result) => {
             // 统一使用serverAddress字段，并确保默认值为http://127.0.0.1
             const defaultConfig = DEFAULT_CONFIG;
             // 合并配置，确保即使result中没有serverAddress，也会使用默认值
@@ -365,6 +416,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 case 'seek':
                     const seekResult = await seekPlayer(calTime + message.position);
                     sendResponse(seekResult);
+                    break;
+
+                case 'howl_api':
+                    sendResponse(await callHowlApi(
+                        message.endpoint,
+                        message.data || {},
+                        message.port || 4695,
+                        message.method || 'POST'
+                    ));
                     break;
 
                 case 'retry_listening':

@@ -14,7 +14,8 @@
                         <video ref="videoRef" class="preview"
                             :controls="phase === 'idle' || phase === 'ready' || phase === 'done'" muted playsinline
                             crossorigin="anonymous" @loadedmetadata="onLoadedMetadata" @ended="handleEnded"
-                            @pause="handlePause" @playing="handlePlaying" @waiting="handleWaiting" />
+                            @pause="handlePause" @playing="handlePlaying" @waiting="handleWaiting"
+                            @play="handlePlay" @seeked="handleSeeked" @canplay="handleCanPlay" />
 
                         <canvas v-show="config.useRoi && phase === 'ready'" ref="canvasRef" class="roi-canvas"
                             @mousedown="startDraw" @mousemove="drawing" @mouseup="endDraw" @mouseleave="endDraw" />
@@ -48,7 +49,8 @@
                             @change="onFileChange" class="file-input" />
 
                         <button v-if="phase !== 'capturing' && phase !== 'processing'" class="btn btn-primary"
-                            :disabled="!videoLoaded || (config.useRoi && roi.w === 0)" @click="handleStartClick">
+                            :disabled="!videoLoaded || (config.useRoi && roi.w === 0) || isStreaming"
+                            @click="handleStartClick">
                             ▶ 开始分析
                         </button>
 
@@ -94,6 +96,15 @@
                             <label>授权密钥 (Howl Key 可选):</label>
                             <input type="text" v-model="howlConfig.howlKey" placeholder="请输入密钥..." />
                         </div>
+                        <div class="checkbox-group" style="margin-top: 10px;">
+                            <label>
+                                <input type="checkbox" v-model="howlConfig.syncWithVideo" @change="onSyncWithVideoChange" />
+                                跟随视频同步播放
+                            </label>
+                        </div>
+                        <div class="tip-text" v-if="howlConfig.syncWithVideo">
+                            💡 需先推送脚本；播放/暂停/拖动进度/缓冲时会自动调用 start_player、stop_player、seek。
+                        </div>
                         <button class="btn btn-primary btn-small" style="margin-top: 12px; width: 100%;"
                             @click="saveHowlConfig">
                             保存连接设置
@@ -101,6 +112,98 @@
                     </div>
                     <div v-else class="tip-text">未启用 Howl 服务。勾选“启用”以配置连接并推送脚本。</div>
                 </div>
+
+                <!-- 实时流式输出卡片 -->
+                <div class="card">
+                    <div class="card-header">
+                        <span>🌊 实时流式输出</span>
+                        <label style="font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
+                            <input type="checkbox" v-model="streamConfig.showAdvanced" /> 高级
+                        </label>
+                    </div>
+
+                    <div class="setting-group">
+                        <div class="input-group">
+                            <label>脉冲速率 (Hz):</label>
+                            <input type="number" min="1" max="60" :disabled="isStreaming"
+                                v-model.number="streamConfig.pulseRateHz" />
+                        </div>
+                        <div class="input-group" style="margin-top: 8px;">
+                            <label>缓冲大小 (2-40):</label>
+                            <input type="number" min="2" max="40" :disabled="isStreaming"
+                                v-model.number="streamConfig.bufferSize" />
+                        </div>
+                        <div class="checkbox-group" style="margin-top: 8px;">
+                            <label>
+                                <input type="checkbox" v-model="streamConfig.interpolate" :disabled="isStreaming" />
+                                插值模式
+                            </label>
+                        </div>
+                        <div class="btn-row">
+                            <button class="btn btn-primary flex-1"
+                                :disabled="!videoLoaded || isStreaming || isStartingStream || phase === 'capturing' || phase === 'processing'"
+                                @click="startStreaming">开始流式</button>
+                            <button class="btn btn-danger flex-1" :disabled="!isStreaming"
+                                @click="stopStreaming('手动停止')">停止流式</button>
+                        </div>
+                        <div class="tip-text">
+                            {{ isStreaming ? (streamingStatus || '流式输出中…') : '将光流实时合成为 Pulse，通过 /start_stream 与 /stream_pulse 推送。' }}
+                        </div>
+                    </div>
+
+                    <fieldset v-if="streamConfig.showAdvanced" class="advanced-settings">
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>振幅窗口 (秒):</label>
+                                <input type="number" step="0.1" min="0.05" v-model.number="streamConfig.amplitudeWindow"
+                                    class="number-input" :disabled="isStreaming" />
+                            </div>
+                            <div class="tip-text">💡 对应设备端 amplitudeWindow，越大越平滑。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>音量 (0-1):</label>
+                                <input type="number" step="0.05" min="0" max="1" v-model.number="streamConfig.volume"
+                                    class="number-input" :disabled="isStreaming" />
+                            </div>
+                            <div class="tip-text">💡 对应 volume，越大整体强度越高、动态范围越小。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>频率能量占比 (0-1):</label>
+                                <input type="number" step="0.05" min="0" max="1"
+                                    v-model.number="streamConfig.freqEnergyProportion" class="number-input"
+                                    :disabled="isStreaming" />
+                            </div>
+                            <div class="tip-text">💡 对应 freqEnergyProportion，决定频率更多来自位置还是能量。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>方向频移 (0-1):</label>
+                                <input type="number" step="0.05" min="0" max="1"
+                                    v-model.number="streamConfig.directionalFreqShift" class="number-input"
+                                    :disabled="isStreaming" />
+                            </div>
+                            <div class="tip-text">💡 对应 directionalFreqShift，上下行程的频差。</div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label><input type="checkbox" v-model="streamConfig.flipDirectionalFreqShift"
+                                        :disabled="isStreaming" /> 翻转方向频移</label>
+                            </div>
+                        </div>
+                        <div class="setting-item">
+                            <div class="setting-row">
+                                <label>位置效应强度 (0-1):</label>
+                                <input type="number" step="0.05" min="0" max="1"
+                                    v-model.number="streamConfig.positionalEffectStrength" class="number-input"
+                                    :disabled="isStreaming" />
+                            </div>
+                            <div class="tip-text">💡 对应 positionalEffectStrength，低位置偏 A、高位置偏 B 的程度。</div>
+                        </div>
+                    </fieldset>
+                </div>
+
                 <!-- 网页监听器卡片 -->
                 <div class="card">
                     <div class="card-header">
@@ -297,6 +400,7 @@ import {
     extractLocalExtrema,
     buildFunscript,
 } from '../utils/funscript'
+import { StreamingFunscriptProcessor } from '../utils/streamPulse'
 
 const VideoFlow =
     oflowPkg.VideoFlow ||
@@ -317,6 +421,42 @@ watch(() => config, (newConfig) => {
     try { localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(newConfig)) } catch (e) { }
 }, { deep: true })
 
+// 实时流式输出配置
+const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1'
+const getInitialStreamConfig = () => {
+    const baseConfig = {
+        pulseRateHz: 10,
+        bufferSize: 3,
+        interpolate: false,
+        showAdvanced: false,
+        amplitudeWindow: 0.5,
+        volume: 0.5,
+        freqEnergyProportion: 0.5,
+        directionalFreqShift: 0.25,
+        flipDirectionalFreqShift: false,
+        positionalEffectStrength: 0.5,
+    }
+    try {
+        const saved = localStorage.getItem(STREAM_CONFIG_STORAGE_KEY)
+        if (saved) return Object.assign(baseConfig, JSON.parse(saved))
+    } catch (e) { }
+    return baseConfig
+}
+const streamConfig = reactive(getInitialStreamConfig())
+watch(() => streamConfig, (newConfig) => {
+    try { localStorage.setItem(STREAM_CONFIG_STORAGE_KEY, JSON.stringify(newConfig)) } catch (e) { }
+}, { deep: true })
+
+const isStreaming = ref(false)
+const isStartingStream = ref(false)
+const streamingStatus = ref('')
+let streamProcessor = null
+let streamTimer = null
+let streamBaseVideoTimeMs = null
+let streamPulseIndex = 0
+let streamLastErrorAt = 0
+let streamStartedAt = 0
+
 const listeners = ref([])
 const isEditing = ref(false)
 const editingListener = reactive({ id: '', url: '', videoSelector: 'video', titleSelector: 'title' })
@@ -325,13 +465,42 @@ const currentPageUrl = ref('')
 const LISTENER_STORAGE_KEY = 'funscript_listeners_list'
 let hasAutoTriggered = false
 
+function extractVideoInfoArray(payload) {
+    if (Array.isArray(payload)) return payload
+    if (payload && Array.isArray(payload.data)) return payload.data
+    if (payload && payload.videoUrl) return [payload]
+    return []
+}
+
+let lastProcessedInfoKey = ''
+let lastProcessedInfoAt = 0
+
 function handleRuntimeMessage(message, sender, sendResponse) {
     if (message.type !== 'video-info' && message.type !== 'get-xv-info') return
-    let infoArray = []
-    if (Array.isArray(message.data)) infoArray = message.data
-    else if (message.data && Array.isArray(message.data.data)) infoArray = message.data.data
-    else if (message.data && message.data.videoUrl) infoArray = [message.data]
+    const infoArray = extractVideoInfoArray(message.data)
     if (infoArray.length === 0) return
+    processVideoInfo(infoArray, message.pageInfo)
+}
+
+// 打开扩展页面时，主动读取 background 缓存的最近一条视频信息
+function requestCachedVideoInfo() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return
+    chrome.runtime.sendMessage({ type: 'get-last-video-info' }, (response) => {
+        if (chrome.runtime.lastError || !response || !response.success || !response.info) return
+        const infoArray = extractVideoInfoArray(response.info.data)
+        if (infoArray.length === 0) return
+        addLog('已读取打开页面前的网页视频信息。', 'good')
+        processVideoInfo(infoArray, response.info.pageInfo)
+    })
+}
+
+function processVideoInfo(infoArray, pageInfo) {
+    // 避免“实时消息”和“启动时读取缓存”同时触发两次确认框
+    const infoKey = infoArray.map(info => info.videoUrl || '').join('|')
+    const now = Date.now()
+    if (infoKey === lastProcessedInfoKey && now - lastProcessedInfoAt < 3000) return
+    lastProcessedInfoKey = infoKey
+    lastProcessedInfoAt = now
 
     let targetInfo = infoArray[0]
     if (infoArray.length > 1) {
@@ -349,7 +518,7 @@ function handleRuntimeMessage(message, sender, sendResponse) {
         if (!userConfirm) return
     }
     if (targetInfo && targetInfo.videoUrl) {
-        let info = message.pageInfo;
+        const info = pageInfo;
         if (info) {
             chrome.runtime.sendMessage({
                 action: 'set-hls-headers',
@@ -613,6 +782,7 @@ function cleanupFlow() {
 }
 
 function resetAll() {
+    howlSyncStop()
     cleanupFlow()
 
     // 销毁 hls 实例
@@ -804,9 +974,23 @@ function startFlow() {
     videoRef.value.play().catch(() => { status.value = '请手动点击播放'; addLog('自动播放被浏览器阻止，请手动点击视频播放。', 'warn') })
 }
 
-function handleEnded() { if (!isCapturing) return; addLog('视频正常播放结束', 'good'); finishAndSave() }
-function handlePause() { if (!isCapturing) return; status.value = '视频已暂停'; addLog('视频已暂停，等待恢复…', 'warn') }
-function handleWaiting() { if (!isCapturing) return; status.value = '视频缓冲中…' }
+function handleEnded() {
+    howlSyncStop()
+    if (isStreaming.value) { stopStreaming('视频播放结束'); return }
+    if (!isCapturing) return
+    addLog('视频正常播放结束', 'good'); finishAndSave()
+}
+function handlePause() {
+    howlSyncStop()
+    if (isStreaming.value) { stopStreaming('视频已暂停'); return }
+    if (!isCapturing) return
+    status.value = '视频已暂停'; addLog('视频已暂停，等待恢复…', 'warn')
+}
+function handleWaiting() {
+    howlSyncStop()
+    if (!isCapturing) return
+    status.value = '视频缓冲中…'
+}
 function handlePlaying() { if (!isCapturing) return; status.value = ''; addLog('视频恢复播放，继续采集…', 'good') }
 function stopAndProcess() {
     if (!isCapturing) return
@@ -847,8 +1031,20 @@ function handleCalculated(direction) {
         velocity = Math.abs(direction.v) > Math.abs(direction.u) ? direction.v : direction.u
     }
 
-    const last = motionSamples[motionSamples.length - 1]
-    if (!last || tMs > last.t + 1) motionSamples.push({ t: tMs, magnitude: velocity })
+    if (isStreaming.value) {
+        if (streamProcessor) {
+            streamProcessor.addSample(tMs, velocity)
+            if (streamBaseVideoTimeMs === null) {
+                streamBaseVideoTimeMs = tMs
+                streamPulseIndex = 0
+                streamingStatus.value = '流式输出中'
+                addLog('已捕获首帧，流式时间轴从 0 开始。', 'good')
+            }
+        }
+    } else {
+        const last = motionSamples[motionSamples.length - 1]
+        if (!last || tMs > last.t + 1) motionSamples.push({ t: tMs, magnitude: velocity })
+    }
 
     const dur = v.duration
     if (isFinite(dur) && dur > 0) progress.value = Math.min(99.9, (v.currentTime / dur) * 100)
@@ -898,10 +1094,16 @@ function finishAndSave() {
 
 onMounted(() => {
     loadLibrary(); loadListenerConfig(); fetchHowlConfig();
-    if (typeof chrome !== 'undefined' && chrome.runtime) chrome.runtime.onMessage.addListener(handleRuntimeMessage)
+    if (typeof chrome !== 'undefined' && chrome.runtime) {
+        chrome.runtime.onMessage.addListener(handleRuntimeMessage)
+        // 先注册监听，再读取缓存，处理“页面已打开但插件后打开”的场景
+        requestCachedVideoInfo()
+    }
 })
 
 onBeforeUnmount(() => {
+    howlSyncStop()
+    stopStreaming('页面关闭')
     cleanupFlow()
     if (currentUrl && currentUrl.startsWith('blob:')) URL.revokeObjectURL(currentUrl)
     if (typeof chrome !== 'undefined' && chrome.runtime) chrome.runtime.onMessage.removeListener(handleRuntimeMessage)
@@ -912,7 +1114,8 @@ const howlConfig = reactive({
     serverAddress: 'http://127.0.0.1',
     port: 4695,
     howlKey: '',
-    howlEnabled: true
+    howlEnabled: true,
+    syncWithVideo: false
 });
 
 // 获取配置 (在 onMounted 中调用)
@@ -941,6 +1144,82 @@ function saveHowlConfig() {
     }
 }
 
+// ================= 视频事件 → Howl 同步 =================
+const howlScriptPushed = ref(false)
+let howlSyncStarted = false
+let howlSyncErrorAt = 0
+
+function howlSyncReady() {
+    return !!(
+        !isStreaming.value &&
+        howlConfig.howlEnabled &&
+        howlConfig.syncWithVideo &&
+        howlScriptPushed.value &&
+        typeof chrome !== 'undefined' && chrome.runtime
+    )
+}
+
+function sendHowlEventAction(action, payload = {}) {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return
+    chrome.runtime.sendMessage({ action, ...payload }, (response) => {
+        if (!chrome.runtime.lastError && response && response.success) return
+
+        const now = Date.now()
+        if (now - howlSyncErrorAt < 2000) return
+        howlSyncErrorAt = now
+        const reason = (chrome.runtime.lastError && chrome.runtime.lastError.message) ||
+            (response && response.error) || '未知错误'
+        addLog(`Howl 同步失败 (${action}): ${reason}`, 'warn')
+    })
+}
+
+function howlSyncStart(force = false) {
+    if (!howlSyncReady()) return
+    const video = videoRef.value
+    if (!video) return
+    if (howlSyncStarted && !force) return
+
+    howlSyncStarted = true
+    sendHowlEventAction('start_player', { fromTime: video.currentTime })
+}
+
+function howlSyncStop() {
+    if (!howlSyncStarted) return
+    howlSyncStarted = false
+    sendHowlEventAction('stop_player')
+}
+
+function onSyncWithVideoChange() {
+    saveHowlConfig()
+    if (howlConfig.syncWithVideo) {
+        if (videoRef.value && !videoRef.value.paused) howlSyncStart(true)
+    } else {
+        howlSyncStop()
+    }
+}
+
+function handlePlay() {
+    howlSyncStart()
+}
+
+function handleCanPlay() {
+    const video = videoRef.value
+    // 缓冲结束恢复可播放时，如果视频仍处于播放状态，从当前位置恢复 Howl
+    if (video && !video.paused) howlSyncStart()
+}
+
+function handleSeeked() {
+    if (!howlSyncReady()) return
+    const video = videoRef.value
+    if (!video) return
+
+    if (video.paused) {
+        sendHowlEventAction('seek', { position: video.currentTime })
+    } else {
+        howlSyncStart(true)
+    }
+}
+
 // 推送脚本到设备
 function pushToHowl(script) {
     if (typeof chrome !== 'undefined' && chrome.runtime) {
@@ -955,7 +1234,9 @@ function pushToHowl(script) {
                 return;
             }
             if (response && response.success) {
+                howlScriptPushed.value = true;
                 addLog(`✅ 成功推送 "${script.title}" 到设备`, 'good');
+                if (howlSyncReady() && videoRef.value && !videoRef.value.paused) howlSyncStart(true);
             } else {
                 addLog(`❌ 推送失败: ${response?.error || '未知错误'}`, 'warn');
             }
@@ -963,6 +1244,161 @@ function pushToHowl(script) {
     } else {
         addLog('请将页面作为 Chrome 扩展运行以推送脚本', 'warn');
     }
+}
+
+// ================= 实时流式输出 =================
+
+function callHowlApiFromPage(endpoint, data = {}) {
+    return new Promise((resolve, reject) => {
+        if (typeof chrome === 'undefined' || !chrome.runtime) {
+            reject(new Error('请在扩展环境中使用'))
+            return
+        }
+        chrome.runtime.sendMessage({ action: 'howl_api', endpoint, data }, (response) => {
+            if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message))
+                return
+            }
+            if (!response || !response.success) {
+                reject(new Error((response && response.error) || '请求失败'))
+                return
+            }
+            resolve(response.data)
+        })
+    })
+}
+
+async function startStreaming() {
+    if (isStreaming.value || isStartingStream.value) return
+    if (!videoLoaded.value || !videoRef.value) { addLog('请先加载视频。', 'warn'); return }
+    if (!VideoFlow) { addLog('oflow 模块加载失败', 'warn'); return }
+    if (phase.value === 'capturing' || phase.value === 'processing') {
+        addLog('请先停止当前分析，再开始流式输出。', 'warn')
+        return
+    }
+
+    const pulseRate = Math.round(streamConfig.pulseRateHz)
+    if (!(pulseRate >= 1 && pulseRate <= 60)) { addLog('脉冲速率需在 1~60 Hz 之间。', 'warn'); return }
+
+    const bufferSize = Math.round(streamConfig.bufferSize)
+    if (!(bufferSize >= 2 && bufferSize <= 40)) { addLog('缓冲大小需在 2~40 之间。', 'warn'); return }
+
+    isStartingStream.value = true
+    try {
+        addLog(`正在启动流式输出 (${pulseRate}Hz, buffer=${bufferSize})...`)
+        await callHowlApiFromPage('/start_stream', {
+            pulse_rate_hz: pulseRate,
+            buffer_size: bufferSize,
+            interpolate: !!streamConfig.interpolate,
+            title: videoTitle || 'Streaming',
+        })
+    } catch (e) {
+        addLog(`启动流式输出失败: ${e.message}`, 'warn')
+        return
+    } finally {
+        isStartingStream.value = false
+    }
+
+    const video = videoRef.value
+    if (video.ended) video.currentTime = 0
+
+    streamProcessor = new StreamingFunscriptProcessor({
+        detrendWindow: config.detrendWindow,
+        normWindow: config.normWindow,
+        amplitudeWindow: streamConfig.amplitudeWindow,
+        volume: streamConfig.volume,
+        freqEnergyProportion: streamConfig.freqEnergyProportion,
+        directionalFreqShift: streamConfig.directionalFreqShift,
+        flipDirectionalFreqShift: streamConfig.flipDirectionalFreqShift,
+        positionalEffectStrength: streamConfig.positionalEffectStrength,
+    })
+    streamBaseVideoTimeMs = null
+    streamPulseIndex = 0
+    streamLastErrorAt = 0
+    streamStartedAt = Date.now()
+    isStreaming.value = true
+    streamingStatus.value = '等待首帧光流…'
+
+    addLog('流式输出已启动，开始采集光流…', 'good')
+    flow = new VideoFlow(video)
+    flow.onCalculated(handleCalculated)
+    flow.startCapture()
+    video.play().catch(() => {
+        streamingStatus.value = '请手动点击播放'
+        addLog('自动播放被浏览器阻止，请手动点击视频播放。', 'warn')
+    })
+
+    if (streamTimer) clearInterval(streamTimer)
+    streamTimer = setInterval(streamTick, 10)
+}
+
+function streamTick() {
+    if (!isStreaming.value || !streamProcessor) return
+
+    // 设备端 5 秒收不到脉冲就会断开，这里同步超时退出
+    if (streamBaseVideoTimeMs === null && Date.now() - streamStartedAt > 5000) {
+        stopStreaming('等待首帧光流超时')
+        return
+    }
+    if (streamBaseVideoTimeMs === null) return
+
+    const video = videoRef.value
+    if (!video) return
+
+    const pulseRate = Math.max(1, Math.round(streamConfig.pulseRateHz))
+    const intervalMs = 1000 / pulseRate
+    const nowMs = video.currentTime * 1000
+    const pulses = []
+
+    let guard = 0
+    while (nowMs - streamBaseVideoTimeMs >= streamPulseIndex * intervalMs && guard < 120) {
+        const pulseTime = streamBaseVideoTimeMs + streamPulseIndex * intervalMs
+        pulses.push(streamProcessor.getPulseAt(pulseTime))
+        streamPulseIndex++
+        guard++
+    }
+
+    if (pulses.length > 0) sendStreamPulses(pulses)
+}
+
+function sendStreamPulses(pulses) {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return
+    chrome.runtime.sendMessage({ action: 'howl_api', endpoint: '/stream_pulse', data: { pulses } }, (response) => {
+        const failed = chrome.runtime.lastError || !response || !response.success
+        if (!failed) return
+
+        const now = Date.now()
+        if (now - streamLastErrorAt < 2000) return // 避免刷屏
+        streamLastErrorAt = now
+        const reason = (chrome.runtime.lastError && chrome.runtime.lastError.message) ||
+            (response && response.error) || '未知错误'
+        addLog(`推送脉冲失败: ${reason}`, 'warn')
+    })
+}
+
+function stopStreaming(reason = '手动停止') {
+    if (!isStreaming.value) return
+
+    isStreaming.value = false
+    streamingStatus.value = ''
+    if (streamTimer) { clearInterval(streamTimer); streamTimer = null }
+    cleanupFlow()
+
+    streamProcessor = null
+    streamBaseVideoTimeMs = null
+    streamPulseIndex = 0
+
+    try {
+        if (videoRef.value && !videoRef.value.paused) videoRef.value.pause()
+    } catch (_) { }
+
+    if (typeof chrome !== 'undefined' && chrome.runtime) {
+        chrome.runtime.sendMessage({ action: 'howl_api', endpoint: '/stop_stream', data: {} }, () => {
+            if (chrome.runtime.lastError) { /* 忽略，停止时连接可能已断开 */ }
+        })
+    }
+
+    addLog(`流式输出已停止（${reason}）。`, 'good')
 }
 </script>
 <style>
