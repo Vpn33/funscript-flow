@@ -377,5 +377,19 @@
         }
     }
 
+	// 通知后台更新当前标签页的工具栏徽标
+	// enabled：已成功注入桥接脚本时显示“ON”，其余页面清除
+	function updateActionBadge(enabled) {
+		try {
+			chrome.runtime.sendMessage({ type: 'set-action-badge', enabled }, () => {
+				// 读取 lastError，避免扩展重载后旧页面报“消息端口已关闭”
+				void chrome.runtime.lastError;
+			});
+		} catch (error) {
+			console.warn('FunScript Flow: 更新徽标状态失败:', error);
+		}
+	}
     fetchMediaInfo();
+	updateActionBadge(true);
+
 })();

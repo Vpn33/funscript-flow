@@ -27,8 +27,34 @@ async function requestUrl(url) {
     }
 }
 
+// 工具栏徽标：桥接脚本注入成功后显示红色的“ON”
+const ACTION_BADGE_TEXT = 'ON';
+const ACTION_BADGE_COLOR = '#D93025';
+
+// 按标签页设置徽标，避免影响其他标签页
+async function setActionBadge(enabled, tabId) {
+    if (enabled) {
+        // 先设置红色背景，再显示文字，避免出现默认蓝色徽标的一瞬间
+        const colorDetails = { color: ACTION_BADGE_COLOR };
+        if (typeof tabId === 'number') colorDetails.tabId = tabId;
+        await chrome.action.setBadgeBackgroundColor(colorDetails);
+    }
+
+    const textDetails = { text: enabled ? ACTION_BADGE_TEXT : '' };
+    if (typeof tabId === 'number') textDetails.tabId = tabId;
+    await chrome.action.setBadgeText(textDetails);
+}
+
 // 监听来自页面的消息，动态更新请求头规则
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // content script 通知更新当前标签页的徽标状态
+    if (message.type === 'set-action-badge') {
+        setActionBadge(Boolean(message.enabled), sender.tab?.id)
+            .then(() => sendResponse({ success: true }))
+            .catch((error) => sendResponse({ success: false, error: error.message }));
+        return true;
+    }
+
     if (message.action === 'set-hls-headers') {
         // HLS 分片地址形态不固定（可能是 .ts/.m4s/.aac/无后缀，甚至带随机参数），
         // 按 URL 关键字匹配必然漏掉大量分片，因此改为按“发起请求的页面域名”匹配，

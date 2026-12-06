@@ -1,12 +1,29 @@
 const injectScript = (filePath, tag) => {
     const node = document.getElementsByTagName(tag)[0];
+    if (!node) {
+        console.warn('FunScript Flow: 未找到注入节点', tag);
+        return false;
+    }
     const script = document.createElement('script');
     script.setAttribute('type', 'text/javascript');
     script.setAttribute('src', filePath);
     script.setAttribute('id', 'flow-bridge-js');
-    node?.appendChild(script);
-    return script;
+    node.appendChild(script);
+    return true;
 };
+
+// 通知后台更新当前标签页的工具栏徽标
+// enabled：已成功注入桥接脚本时显示“ON”，其余页面清除
+function updateActionBadge(enabled) {
+    try {
+        chrome.runtime.sendMessage({ type: 'set-action-badge', enabled }, () => {
+            // 读取 lastError，避免扩展重载后旧页面报“消息端口已关闭”
+            void chrome.runtime.lastError;
+        });
+    } catch (error) {
+        console.warn('FunScript Flow: 更新徽标状态失败:', error);
+    }
+}
 
 function getTopDomain() {
     const currentDomain = window.location.host.toLowerCase();
@@ -19,16 +36,21 @@ function getTopDomain() {
 }
 
 const topDomain = getTopDomain();
+let injected = false;
+
 // 只处理 xvideos.com域名
 if (topDomain === 'xvideos.com') {
-    injectScript(chrome.runtime.getURL('xvdos.js'), 'body');
+    injected = injectScript(chrome.runtime.getURL('xvdos.js'), 'body');
 }
 if (topDomain === 'pornhub.com') {
-    injectScript(chrome.runtime.getURL('phub.js'), 'body');
+    injected = injectScript(chrome.runtime.getURL('phub.js'), 'body') || injected;
 }
 if (topDomain === 'xhamster.com') {
-    injectScript(chrome.runtime.getURL('xhm.js'), 'body');
+    injected = injectScript(chrome.runtime.getURL('xhm.js'), 'body') || injected;
 }
+
+// 注入成功后在工具栏图标上显示“ON”徽标，其余页面清除徽标
+updateActionBadge(injected);
 
 // 监听桥接脚本回传的数据
 const handleMessage = async (event) => {
