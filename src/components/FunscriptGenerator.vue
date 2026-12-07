@@ -1,4 +1,4 @@
-<template>
+﻿<template>
     <div class="app-container">
         <header class="app-header">
             <h1>Oflow → Funscript 生成器</h1>
@@ -62,7 +62,8 @@
                     <!-- 推送到设备后的脚本热力图 -->
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
-                            <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle }}</span>
+                            <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
+                                }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -238,6 +239,17 @@
                         <div class="input-group">
                             <label>Title 选择器：</label>
                             <input type="text" v-model="editingListener.titleSelector" placeholder="title" />
+                        </div>
+                        <div style="margin-top: 12px;">
+                            <div class="checkbox-group" style="justify-content: flex-start;">
+                                <label>
+                                    <input type="checkbox" v-model="editingListener.streamWithSourcePage" />
+                                    <strong>源网页流式同步</strong>
+                                </label>
+                            </div>
+                            <div class="tip-text">
+                                💡 启用后，源网页的 video 会自动按照实时流式输出的结果推送到设备；网页播放/暂停/拖动进度时，也会自动调用设备端对应接口同步控制。
+                            </div>
                         </div>
                         <div class="btn-row">
                             <button class="btn btn-primary flex-1" @click="saveListener">保存</button>
@@ -493,6 +505,11 @@ let streamBaseVideoTimeMs = null
 let streamPulseIndex = 0
 let streamLastErrorAt = 0
 let streamStartedAt = 0
+// 最近一次成功推送脉冲的墙钟时间，用于检测缓冲造成的长时间中断
+let streamLastPulseAt = 0
+let streamRestarting = false
+let streamLastRestartAt = 0
+const STREAM_IDLE_RESTART_MS = 4000
 
 // 流式过程中实时应用高级参数（Processor 内部会做渐变平滑）
 watch(
@@ -519,7 +536,7 @@ watch(
 
 const listeners = ref([])
 const isEditing = ref(false)
-const editingListener = reactive({ id: '', url: '', videoSelector: 'video', titleSelector: 'title' })
+const editingListener = reactive({ id: '', url: '', videoSelector: 'video', titleSelector: 'title', streamWithSourcePage: false })
 const matchedListenerIds = ref([])
 const currentPageUrl = ref('')
 const LISTENER_STORAGE_KEY = 'funscript_listeners_list'
@@ -613,7 +630,7 @@ function loadListenerConfig() {
 }
 
 function saveListenerConfig() { localStorage.setItem(LISTENER_STORAGE_KEY, JSON.stringify(listeners.value)) }
-function startAddListener() { isEditing.value = true; editingListener.id = Date.now().toString(); editingListener.url = ''; editingListener.videoSelector = 'video'; editingListener.titleSelector = 'title' }
+function startAddListener() { isEditing.value = true; editingListener.id = Date.now().toString(); editingListener.url = ''; editingListener.videoSelector = 'video'; editingListener.titleSelector = 'title'; editingListener.streamWithSourcePage = false }
 function editListener(item) { isEditing.value = true; Object.assign(editingListener, item) }
 function deleteListener(id) { if (confirm('确定删除该监听规则吗？')) { listeners.value = listeners.value.filter(l => l.id !== id); saveListenerConfig(); checkCurrentPage() } }
 
@@ -1183,10 +1200,22 @@ function handlePause() {
 }
 function handleWaiting() {
     howlSyncStop()
+    if (isStreaming.value) {
+        streamingStatus.value = '视频缓冲中，流式输出暂停…'
+        addLog('视频缓冲中，流式输出暂时暂停…', 'warn')
+        return
+    }
     if (!isCapturing) return
     status.value = '视频缓冲中…'
 }
-function handlePlaying() { if (!isCapturing) return; status.value = ''; addLog('视频恢复播放，继续采集…', 'good') }
+function handlePlaying() {
+    if (isStreaming.value) {
+        streamingStatus.value = '流式输出中'
+        return
+    }
+    if (!isCapturing) return
+    status.value = ''; addLog('视频恢复播放，继续采集…', 'good')
+}
 function stopAndProcess() {
     if (!isCapturing) return
     addLog('已手动停止采集，将使用已采集的数据生成脚本。')
@@ -1512,6 +1541,9 @@ async function startStreaming() {
     streamPulseIndex = 0
     streamLastErrorAt = 0
     streamStartedAt = Date.now()
+    streamLastPulseAt = 0
+    streamRestarting = false
+    streamLastRestartAt = 0
     isStreaming.value = true
     streamingStatus.value = '等待首帧光流…'
 
@@ -1537,6 +1569,8 @@ function streamTick() {
         return
     }
     if (streamBaseVideoTimeMs === null) return
+    // 正在重建连接时暂停推送，避免打到已关闭的旧连接
+    if (streamRestarting) return
 
     const video = videoRef.value
     if (!video) return
@@ -1554,7 +1588,44 @@ function streamTick() {
         guard++
     }
 
-    if (pulses.length > 0) sendStreamPulses(pulses)
+    if (pulses.length === 0) return
+
+    // 视频缓冲时时间轴冻结，长时间无脉冲后设备会主动断开流；
+    // 恢复播放时先重建连接，否则后续脉冲都会失败
+    if (streamLastPulseAt > 0 && Date.now() - streamLastPulseAt > STREAM_IDLE_RESTART_MS) {
+        streamLastPulseAt = Date.now()
+        restartDeviceStream('视频缓冲导致长时间无脉冲')
+        return
+    }
+
+    streamLastPulseAt = Date.now()
+    sendStreamPulses(pulses)
+}
+
+// 设备端长时间收不到脉冲会断开流，这里重新建立流式连接
+async function restartDeviceStream(reason) {
+    if (!isStreaming.value || streamRestarting) return
+    const now = Date.now()
+    if (now - streamLastRestartAt < 2000) return
+    streamRestarting = true
+    streamLastRestartAt = now
+    addLog(`流式连接可能已断开（${reason}），正在重建…`, 'warn')
+    try {
+        await callHowlApiFromPage('/start_stream', {
+            pulse_rate_hz: Math.max(1, Math.round(streamConfig.pulseRateHz)),
+            buffer_size: Math.max(2, Math.round(streamConfig.bufferSize)),
+            interpolate: !!streamConfig.interpolate,
+            title: videoTitle || 'Streaming',
+        })
+        if (isStreaming.value) {
+            streamingStatus.value = '流式输出中'
+            addLog('流式连接已重建，继续输出。', 'good')
+        }
+    } catch (e) {
+        addLog(`重建流式连接失败: ${e.message}`, 'warn')
+    } finally {
+        streamRestarting = false
+    }
 }
 
 function sendStreamPulses(pulses) {
@@ -1569,6 +1640,8 @@ function sendStreamPulses(pulses) {
         const reason = (chrome.runtime.lastError && chrome.runtime.lastError.message) ||
             (response && response.error) || '未知错误'
         addLog(`推送脉冲失败: ${reason}`, 'warn')
+        // 推送失败通常意味着设备端已断开流，尝试自动重建
+        restartDeviceStream('推送脉冲失败')
     })
 }
 
@@ -1583,6 +1656,8 @@ function stopStreaming(reason = '手动停止') {
     streamProcessor = null
     streamBaseVideoTimeMs = null
     streamPulseIndex = 0
+    streamLastPulseAt = 0
+    streamRestarting = false
 
     try {
         if (videoRef.value && !videoRef.value.paused) videoRef.value.pause()
