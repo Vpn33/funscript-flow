@@ -162,53 +162,57 @@
                     </div>
 
                     <fieldset v-if="streamConfig.showAdvanced" class="advanced-settings">
+                        <div class="tip-text" style="margin-bottom: 12px;">
+                            💡 以下参数可在流式过程中实时调整，约 0.3 秒渐变平滑过渡。
+                        </div>
                         <div class="setting-item">
                             <div class="setting-row">
                                 <label>振幅窗口 (秒):</label>
-                                <input type="number" step="0.1" min="0.05" v-model.number="streamConfig.amplitudeWindow"
-                                    class="number-input" :disabled="isStreaming" />
+                                <span class="slider-value">{{ streamConfig.amplitudeWindow.toFixed(2) }}</span>
                             </div>
+                            <input type="range" min="0.1" max="2" step="0.05"
+                                v-model.number="streamConfig.amplitudeWindow" />
                             <div class="tip-text">💡 对应设备端 amplitudeWindow，越大越平滑。</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
-                                <label>音量 (0-1):</label>
-                                <input type="number" step="0.05" min="0" max="1" v-model.number="streamConfig.volume"
-                                    class="number-input" :disabled="isStreaming" />
+                                <label>音量:</label>
+                                <span class="slider-value">{{ streamConfig.volume.toFixed(2) }}</span>
                             </div>
+                            <input type="range" min="0" max="1" step="0.01" v-model.number="streamConfig.volume" />
                             <div class="tip-text">💡 对应 volume，越大整体强度越高、动态范围越小。</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
-                                <label>频率能量占比 (0-1):</label>
-                                <input type="number" step="0.05" min="0" max="1"
-                                    v-model.number="streamConfig.freqEnergyProportion" class="number-input"
-                                    :disabled="isStreaming" />
+                                <label>频率能量占比:</label>
+                                <span class="slider-value">{{ streamConfig.freqEnergyProportion.toFixed(2) }}</span>
                             </div>
+                            <input type="range" min="0" max="1" step="0.01"
+                                v-model.number="streamConfig.freqEnergyProportion" />
                             <div class="tip-text">💡 对应 freqEnergyProportion，决定频率更多来自位置还是能量。</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
-                                <label>方向频移 (0-1):</label>
-                                <input type="number" step="0.05" min="0" max="1"
-                                    v-model.number="streamConfig.directionalFreqShift" class="number-input"
-                                    :disabled="isStreaming" />
+                                <label>方向频移:</label>
+                                <span class="slider-value">{{ streamConfig.directionalFreqShift.toFixed(2) }}</span>
                             </div>
+                            <input type="range" min="0" max="1" step="0.01"
+                                v-model.number="streamConfig.directionalFreqShift" />
                             <div class="tip-text">💡 对应 directionalFreqShift，上下行程的频差。</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
-                                <label><input type="checkbox" v-model="streamConfig.flipDirectionalFreqShift"
-                                        :disabled="isStreaming" /> 翻转方向频移</label>
+                                <label><input type="checkbox" v-model="streamConfig.flipDirectionalFreqShift" />
+                                    翻转方向频移</label>
                             </div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
-                                <label>位置效应强度 (0-1):</label>
-                                <input type="number" step="0.05" min="0" max="1"
-                                    v-model.number="streamConfig.positionalEffectStrength" class="number-input"
-                                    :disabled="isStreaming" />
+                                <label>位置效应强度:</label>
+                                <span class="slider-value">{{ streamConfig.positionalEffectStrength.toFixed(2) }}</span>
                             </div>
+                            <input type="range" min="0" max="1" step="0.01"
+                                v-model.number="streamConfig.positionalEffectStrength" />
                             <div class="tip-text">💡 对应 positionalEffectStrength，低位置偏 A、高位置偏 B 的程度。</div>
                         </div>
                     </fieldset>
@@ -489,6 +493,29 @@ let streamBaseVideoTimeMs = null
 let streamPulseIndex = 0
 let streamLastErrorAt = 0
 let streamStartedAt = 0
+
+// 流式过程中实时应用高级参数（Processor 内部会做渐变平滑）
+watch(
+    () => [
+        streamConfig.amplitudeWindow,
+        streamConfig.volume,
+        streamConfig.freqEnergyProportion,
+        streamConfig.directionalFreqShift,
+        streamConfig.flipDirectionalFreqShift,
+        streamConfig.positionalEffectStrength,
+    ],
+    () => {
+        if (!streamProcessor) return
+        streamProcessor.setOptions({
+            amplitudeWindow: streamConfig.amplitudeWindow,
+            volume: streamConfig.volume,
+            freqEnergyProportion: streamConfig.freqEnergyProportion,
+            directionalFreqShift: streamConfig.directionalFreqShift,
+            flipDirectionalFreqShift: streamConfig.flipDirectionalFreqShift,
+            positionalEffectStrength: streamConfig.positionalEffectStrength,
+        })
+    }
+)
 
 const listeners = ref([])
 const isEditing = ref(false)
@@ -1758,6 +1785,45 @@ input[type="text"]:focus,
 select:focus,
 input[type="number"]:focus {
     border-color: #4fc3f7;
+}
+
+/* 实时参数滑块 */
+.slider-value {
+    color: #4fc3f7;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    margin: 8px 0 4px;
+    border-radius: 2px;
+    background: #444;
+    outline: none;
+    cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #4fc3f7;
+    border: none;
+    cursor: pointer;
+}
+
+input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #4fc3f7;
+    border: none;
+    cursor: pointer;
 }
 
 .file-input {

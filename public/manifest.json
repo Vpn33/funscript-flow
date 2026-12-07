@@ -52,18 +52,6 @@
         "src/content.js"
       ],
       "run_at": "document_end"
-    },
-    {
-      "matches": [
-        "https://x.com/*",
-        "https://*.x.com/*",
-        "https://twitter.com/*",
-        "https://*.twitter.com/*"
-      ],
-      "js": [
-        "src/xcom.js"
-      ],
-      "run_at": "document_end"
     }
   ]
 }

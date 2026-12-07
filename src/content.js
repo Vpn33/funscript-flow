@@ -37,20 +37,26 @@ function getTopDomain() {
 
 const topDomain = getTopDomain();
 let injected = false;
+let pathname = window.location.href.replace(window.location.origin, '');
 
 // 只处理 xvideos.com域名
-if (topDomain === 'xvideos.com') {
+if (topDomain === 'xvideos.com' && pathname.match(/\/video.\w+\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('xvdos.js'), 'body');
 }
-if (topDomain === 'pornhub.com') {
+if (topDomain === 'pornhub.com' && pathname.match(/view_video.php\?viewkey=\w+/)) {
     injected = injectScript(chrome.runtime.getURL('phub.js'), 'body') || injected;
 }
-if (topDomain === 'xhamster.com') {
+if (topDomain === 'xhamster.com' && pathname.match(/\/videos\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('xhm.js'), 'body') || injected;
 }
+if (topDomain === 'x.com' && pathname.match(/\/\w+\/status\/\w+/)) {
+    injected = injectScript(chrome.runtime.getURL('xcom.js'), 'body') || injected;
+}
 
-// 注入成功后在工具栏图标上显示“ON”徽标，其余页面清除徽标
-updateActionBadge(injected);
+if (injected) {
+    // 注入成功后在工具栏图标上显示“ON”徽标，其余页面清除徽标
+    updateActionBadge(injected);
+}
 
 // 监听桥接脚本回传的数据
 const handleMessage = async (event) => {

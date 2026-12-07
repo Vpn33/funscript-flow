@@ -19,6 +19,18 @@ const VELOCITY_WINDOW_MS = 120
 // 归一化窗口内信号几乎不变时输出的中间位置
 const FLAT_POSITION = 0.5
 
+// 可在流式过程中实时调整的参数（改动时做指数渐变，避免脉冲突变）
+const SMOOTHED_PARAMS = [
+    'amplitudeWindow',
+    'volume',
+    'freqEnergyProportion',
+    'directionalFreqShift',
+    'positionalEffectStrength',
+]
+
+// 渐变时间常数（毫秒）
+const SMOOTH_TAU_MS = 300
+
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value))
 }
@@ -57,6 +69,44 @@ export class StreamingFunscriptProcessor {
         this.track = []        // { t, pos, vel, energy }
         this.lastPos = FLAT_POSITION
         this.lastVel = 0
+
+        // 实时参数：smooth 为当前生效值，target 为用户设定值，两者之间做指数渐变
+        this.target = {
+            amplitudeWindow: this.options.amplitudeWindow,
+            volume: this.options.volume,
+            freqEnergyProportion: this.options.freqEnergyProportion,
+            directionalFreqShift: this.options.directionalFreqShift,
+            positionalEffectStrength: this.options.positionalEffectStrength,
+        }
+        this.smooth = { ...this.target }
+        this.lastSmoothAt = null
+    }
+
+    /** 流式过程中热更新合成参数（数值参数会按 SMOOTH_TAU_MS 渐变到新值） */
+    setOptions(partial = {}) {
+        if (typeof partial.flipDirectionalFreqShift === 'boolean') {
+            this.options.flipDirectionalFreqShift = partial.flipDirectionalFreqShift
+        }
+        for (const key of SMOOTHED_PARAMS) {
+            if (Number.isFinite(partial[key])) this.target[key] = partial[key]
+        }
+    }
+
+    // 按当前脉冲时间推进渐变，避免参数修改造成音/力度突变
+    applySmoothing(absTimeMs) {
+        if (this.lastSmoothAt === null) {
+            this.lastSmoothAt = absTimeMs
+            return
+        }
+
+        const dt = absTimeMs - this.lastSmoothAt
+        this.lastSmoothAt = absTimeMs
+        if (dt <= 0) return
+
+        const factor = 1 - Math.exp(-dt / SMOOTH_TAU_MS)
+        for (const key of SMOOTHED_PARAMS) {
+            this.smooth[key] += (this.target[key] - this.smooth[key]) * factor
+        }
     }
 
     /** 追加一个光流采样（absTimeMs 为视频绝对时间毫秒，magnitude 为带符号速度） */
@@ -134,7 +184,8 @@ export class StreamingFunscriptProcessor {
         const keepMs = Math.max(
             this.options.detrendWindow,
             this.options.normWindow,
-            this.options.amplitudeWindow
+            this.smooth.amplitudeWindow,
+            this.target.amplitudeWindow
         ) * 1000 + 5000
         const cutoff = this.lastT - keepMs
         if (cutoff <= 0) return
@@ -173,7 +224,7 @@ export class StreamingFunscriptProcessor {
     // 尾随高斯窗口内的 RMS 能量（对应 calculateTotalAmplitude）
     amplitudeAt(t) {
         const track = this.track
-        const width = Math.max(this.options.amplitudeWindow * 1000, 50)
+        const width = Math.max(this.smooth.amplitudeWindow * 1000, 50)
         const sigma = Math.max(width / 2, 1)
         const center = t - width / 2
 
@@ -198,26 +249,28 @@ export class StreamingFunscriptProcessor {
             return { ampA: 0, ampB: 0, freqA: 0, freqB: 0 }
         }
 
+        this.applySmoothing(absTimeMs)
+
         const t = absTimeMs - this.t0
         const position = clamp(this.positionAt(t), 0, 1)
         const velocity = this.velocityAt(t)
         const rawAmplitude = this.amplitudeAt(t)
 
         // 与 FunscriptPulseSource.getPulse 一致：volume 决定动态范围
-        const volume = clamp(this.options.volume, 0, 1)
+        const volume = clamp(this.smooth.volume, 0, 1)
         const amplitude = Math.pow(rawAmplitude, Math.max(1 - volume, 0.001))
 
         // 位置效应：低位置偏 A，高位置偏 B（strength=0 时两通道相同）
-        const strength = clamp(this.options.positionalEffectStrength, 0, 1)
+        const strength = clamp(this.smooth.positionalEffectStrength, 0, 1)
         const ampA = amplitude * ((1 - strength) + strength * (1 - position))
         const ampB = amplitude * ((1 - strength) + strength * position)
 
         // 与 calculateBaseFrequencies 一致：位置与能量的混合 + 方向偏移
-        const energyProportion = clamp(this.options.freqEnergyProportion, 0, 1)
+        const energyProportion = clamp(this.smooth.freqEnergyProportion, 0, 1)
         const coreBase = position * (1 - energyProportion) + rawAmplitude * energyProportion
 
         let directionalShift = clamp(velocity / MAX_SPEED, -1, 1) *
-            clamp(this.options.directionalFreqShift, 0, 1)
+            clamp(this.smooth.directionalFreqShift, 0, 1)
         if (this.options.flipDirectionalFreqShift) directionalShift = -directionalShift
 
         return {
