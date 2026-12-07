@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@crxjs/vite-plugin": "^3.0.0",
+    "funscript-utils": "^1.1.3",
     "hls.js": "^1.7.4",
     "oflow": "^0.4.0",
     "pinia": "^4.0.3",

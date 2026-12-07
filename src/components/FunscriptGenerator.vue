@@ -14,8 +14,8 @@
                         <video ref="videoRef" class="preview"
                             :controls="phase === 'idle' || phase === 'ready' || phase === 'done'" muted playsinline
                             crossorigin="anonymous" @loadedmetadata="onLoadedMetadata" @ended="handleEnded"
-                            @pause="handlePause" @playing="handlePlaying" @waiting="handleWaiting"
-                            @play="handlePlay" @seeked="handleSeeked" @canplay="handleCanPlay" />
+                            @pause="handlePause" @playing="handlePlaying" @waiting="handleWaiting" @play="handlePlay"
+                            @seeked="handleSeeked" @canplay="handleCanPlay" />
 
                         <canvas v-show="config.useRoi && phase === 'ready'" ref="canvasRef" class="roi-canvas"
                             @mousedown="startDraw" @mousemove="drawing" @mouseup="endDraw" @mouseleave="endDraw" />
@@ -58,6 +58,15 @@
                             ■ 停止分析并保存
                         </button>
                     </div>
+
+                    <!-- 推送到设备后的脚本热力图 -->
+                    <div v-if="videoHeatmapVisible" class="video-heatmap">
+                        <div class="video-heatmap-header">
+                            <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle }}</span>
+                            <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
+                        </div>
+                        <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
+                    </div>
                 </div>
 
                 <!-- 日志输出卡片 -->
@@ -98,7 +107,8 @@
                         </div>
                         <div class="checkbox-group" style="margin-top: 10px;">
                             <label>
-                                <input type="checkbox" v-model="howlConfig.syncWithVideo" @change="onSyncWithVideoChange" />
+                                <input type="checkbox" v-model="howlConfig.syncWithVideo"
+                                    @change="onSyncWithVideoChange" />
                                 跟随视频同步播放
                             </label>
                         </div>
@@ -117,9 +127,6 @@
                 <div class="card">
                     <div class="card-header">
                         <span>🌊 实时流式输出</span>
-                        <label style="font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" v-model="streamConfig.showAdvanced" /> 高级
-                        </label>
                     </div>
 
                     <div class="setting-group">
@@ -138,6 +145,9 @@
                                 <input type="checkbox" v-model="streamConfig.interpolate" :disabled="isStreaming" />
                                 插值模式
                             </label>
+                            <label>
+                                <input type="checkbox" v-model="streamConfig.showAdvanced" /> 高级
+                            </label>
                         </div>
                         <div class="btn-row">
                             <button class="btn btn-primary flex-1"
@@ -147,7 +157,7 @@
                                 @click="stopStreaming('手动停止')">停止流式</button>
                         </div>
                         <div class="tip-text">
-                            {{ isStreaming ? (streamingStatus || '流式输出中…') : '将光流实时合成为 Pulse，通过 /start_stream 与 /stream_pulse 推送。' }}
+                            {{ isStreaming ? (streamingStatus || '流式输出中…') : '将光流实时合成为 Pulse' }}
                         </div>
                     </div>
 
@@ -332,7 +342,12 @@
 
         <!-- ================= 底部：脚本库 ================= -->
         <div class="card script-library">
-            <div class="card-header">📁 本地脚本库 (共 {{ scriptLibrary.length }} 个)</div>
+            <div class="card-header">
+                <span>📁 本地脚本库 (共 {{ scriptLibrary.length }} 个)</span>
+                <button class="btn btn-small" @click="triggerImportScripts">导入</button>
+            </div>
+            <input ref="importScriptsInput" type="file" class="import-scripts-input"
+                accept=".funscript,.json,application/json" multiple @change="onImportScripts" />
 
             <!-- 脚本编辑区 -->
             <div v-if="isEditingScript" class="script-editor">
@@ -342,7 +357,8 @@
                 </div>
                 <div class="input-group">
                     <label>脚本内容 (JSON)：</label>
-                    <textarea v-model="editingScript.content" class="script-content-input" spellcheck="false"></textarea>
+                    <textarea v-model="editingScript.content" class="script-content-input"
+                        spellcheck="false"></textarea>
                 </div>
                 <div class="btn-row">
                     <button class="btn btn-primary flex-1" @click="saveScriptEdit">保存</button>
@@ -368,6 +384,7 @@
                                 <button class="btn btn-small" style="background: #0288d1; border-color: #039be5;"
                                     @click="pushToHowl(s)">推送</button>
                                 <button class="btn btn-small btn-primary" @click="downloadScript(s)">下载</button>
+                                <button class="btn btn-small" @click="openHeatmap(s)">热力图</button>
                                 <button class="btn btn-small" @click="startEditScript(s)">编辑</button>
                                 <button class="btn btn-small btn-danger-outline" @click="deleteScript(s.id)">删除</button>
                             </div>
@@ -383,6 +400,21 @@
                 <button class="btn btn-small" :disabled="currentPage === 1" @click="currentPage--">上一页</button>
                 <span>{{ currentPage }} / {{ totalPages }}</span>
                 <button class="btn btn-small" :disabled="currentPage === totalPages" @click="currentPage++">下一页</button>
+            </div>
+        </div>
+
+        <!-- 脚本热力图弹窗 -->
+        <div v-if="heatmapVisible" class="heatmap-overlay" @click.self="closeHeatmap">
+            <div class="heatmap-modal">
+                <div class="heatmap-header">
+                    <span class="heatmap-title" :title="heatmapTitle">{{ heatmapTitle }}</span>
+                    <button class="btn btn-small" @click="closeHeatmap">关闭</button>
+                </div>
+                <canvas ref="heatmapCanvas" class="heatmap-canvas" width="1000" height="220"></canvas>
+                <div class="heatmap-meta">
+                    时长 {{ heatmapInfo.durationText }} · 动作点 {{ heatmapInfo.actions }} · 平均强度 {{ heatmapInfo.averageSpeed
+                    }}
+                </div>
             </div>
         </div>
     </div>
@@ -401,6 +433,7 @@ import {
     buildFunscript,
 } from '../utils/funscript'
 import { StreamingFunscriptProcessor } from '../utils/streamPulse'
+import { FunConverter, FunMapper } from 'funscript-utils'
 
 const VideoFlow =
     oflowPkg.VideoFlow ||
@@ -783,6 +816,7 @@ function cleanupFlow() {
 
 function resetAll() {
     howlSyncStop()
+    videoHeatmapVisible.value = false
     cleanupFlow()
 
     // 销毁 hls 实例
@@ -825,6 +859,140 @@ function downloadScript(script) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url; a.download = script.title; a.click(); URL.revokeObjectURL(url)
+}
+
+// 导入本地 Funscript 文件
+const importScriptsInput = ref(null)
+
+function triggerImportScripts() {
+    importScriptsInput.value?.click()
+}
+
+async function onImportScripts(event) {
+    const input = event.target
+    const files = Array.from(input.files || [])
+    input.value = '' // 允许再次选择同一个文件
+    if (files.length === 0) return
+
+    let imported = 0
+    const failed = []
+
+    for (const file of files) {
+        try {
+            const text = (await file.text()).replace(/^\uFEFF/, '')
+            const raw = JSON.parse(text)
+            if (!raw || !Array.isArray(raw.actions) || raw.actions.length < 2) {
+                throw new Error('缺少有效的 actions')
+            }
+
+            const validActions = raw.actions.filter(action =>
+                action && Number.isFinite(Number(action.at)) && Number.isFinite(Number(action.pos))
+            )
+            if (validActions.length < 2) throw new Error('有效动作点不足')
+
+            const baseName = file.name.replace(/\.[^/.]+$/, '') || 'imported'
+            const title = `${baseName}.funscript`
+            const existingIndex = scriptLibrary.value.findIndex(s => s.title === title)
+            if (existingIndex !== -1 && !confirm(`已存在同名脚本 "${title}"，是否覆盖？`)) continue
+
+            if (existingIndex !== -1) {
+                scriptLibrary.value[existingIndex].content = text
+                scriptLibrary.value[existingIndex].createdAt = Date.now()
+                const item = scriptLibrary.value.splice(existingIndex, 1)[0]
+                scriptLibrary.value.unshift(item)
+            } else {
+                scriptLibrary.value.unshift({
+                    id: Date.now().toString() + Math.random().toString(36).substring(2),
+                    title,
+                    content: text,
+                    createdAt: Date.now(),
+                })
+            }
+            imported++
+        } catch (e) {
+            failed.push(`${file.name}: ${e.message}`)
+        }
+    }
+
+    if (imported > 0) {
+        saveLibrary()
+        currentPage.value = 1
+        addLog(`已导入 ${imported} 个脚本。`, 'good')
+    }
+    if (failed.length > 0) {
+        alert(`以下文件导入失败：\n${failed.join('\n')}`)
+        addLog(`导入失败 ${failed.length} 个文件。`, 'warn')
+    }
+}
+
+// 脚本热力图
+const heatmapVisible = ref(false)
+const heatmapCanvas = ref(null)
+const heatmapTitle = ref('')
+const heatmapInfo = reactive({ durationText: '0:00', actions: 0, averageSpeed: '0.0' })
+
+function parseFunscriptForHeatmap(content) {
+    const raw = JSON.parse(content)
+    if (!raw || !Array.isArray(raw.actions) || raw.actions.length < 2) {
+        throw new Error('动作点少于 2 个')
+    }
+    const lastAt = raw.actions.reduce((max, action) => Math.max(max, Number(action.at) || 0), 0)
+    if (lastAt <= 0) throw new Error('动作时间均为 0')
+    return FunConverter.getFunscriptFromString(content)
+}
+
+function drawHeatmap(canvas, funscript, height) {
+    if (!canvas) return
+
+    const displayWidth = canvas.clientWidth || 1000
+    canvas.width = Math.max(320, Math.round(displayWidth))
+    canvas.height = height
+    FunMapper.renderHeatmap(canvas, funscript, {
+        showStrokeLength: true,
+        background: '#111',
+        gapThreshold: 5000,
+    })
+}
+
+function openHeatmap(script) {
+    let funscript
+    try {
+        funscript = parseFunscriptForHeatmap(script.content)
+    } catch (e) {
+        alert(`无法生成热力图：${e.message}`)
+        return
+    }
+
+    heatmapTitle.value = script.title
+    heatmapInfo.actions = funscript.actions.length
+    heatmapInfo.durationText = fmtTime((funscript.metadata?.duration || 0) / 1000)
+    heatmapInfo.averageSpeed = (funscript.metadata?.average_speed || 0).toFixed(1)
+    heatmapVisible.value = true
+
+    nextTick(() => drawHeatmap(heatmapCanvas.value, funscript, 220))
+}
+
+// 推送到设备后，在视频下方显示热力图
+const videoHeatmapVisible = ref(false)
+const videoHeatmapCanvas = ref(null)
+const videoHeatmapTitle = ref('')
+
+function showVideoHeatmap(script) {
+    let funscript
+    try {
+        funscript = parseFunscriptForHeatmap(script.content)
+    } catch (e) {
+        addLog(`脚本热力图生成失败: ${e.message}`, 'warn')
+        return
+    }
+
+    videoHeatmapTitle.value = script.title
+    videoHeatmapVisible.value = true
+    nextTick(() => drawHeatmap(videoHeatmapCanvas.value, funscript, 90))
+}
+
+function closeHeatmap() {
+    heatmapVisible.value = false
 }
 
 // 脚本编辑
@@ -1236,6 +1404,7 @@ function pushToHowl(script) {
             if (response && response.success) {
                 howlScriptPushed.value = true;
                 addLog(`✅ 成功推送 "${script.title}" 到设备`, 'good');
+                showVideoHeatmap(script);
                 if (howlSyncReady() && videoRef.value && !videoRef.value.paused) howlSyncStart(true);
             } else {
                 addLog(`❌ 推送失败: ${response?.error || '未知错误'}`, 'warn');
@@ -1903,6 +2072,10 @@ input[type="number"]:focus {
     margin-top: 0;
 }
 
+.import-scripts-input {
+    display: none;
+}
+
 .script-editor {
     display: flex;
     flex-direction: column;
@@ -1976,7 +2149,7 @@ input[type="number"]:focus {
 
 .library-table th:nth-child(3) {
     width: 25%;
-    min-width: 260px;
+    min-width: 320px;
     /* 👈 加大操作列最小宽度 */
     text-align: center;
 }
@@ -2009,8 +2182,90 @@ input[type="number"]:focus {
 
 /* 单独微调表格内按钮的内边距 */
 .action-buttons .btn {
-    padding: 6px 14px;
+    padding: 6px 10px;
     font-size: 12px;
+}
+
+/* 热力图弹窗 */
+.heatmap-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.68);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+
+.heatmap-modal {
+    width: min(1100px, 92vw);
+    background: #1e1e1e;
+    border: 1px solid #333;
+    border-radius: 8px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-sizing: border-box;
+}
+
+.heatmap-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.heatmap-title {
+    color: #fff;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.heatmap-canvas {
+    display: block;
+    width: 100%;
+    height: 220px;
+    border-radius: 4px;
+    background: #111;
+}
+
+.heatmap-meta {
+    color: #888;
+    font-size: 12px;
+}
+
+/* 视频下方热力图 */
+.video-heatmap {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.video-heatmap-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.video-heatmap-title {
+    color: #aaa;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.video-heatmap-canvas {
+    display: block;
+    width: 100%;
+    height: 90px;
+    border-radius: 4px;
+    background: #111;
 }
 
 .empty-cell {
