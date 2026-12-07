@@ -1,3 +1,9 @@
+import * as oflowPkg from 'oflow';
+import { StreamingFunscriptProcessor } from './utils/streamPulse';
+import { DEFAULT_STREAM_CONFIG, STREAM_SLIDERS, STREAM_FLIP, STREAM_START_KEYS } from './utils/streamSettings';
+import { createStreamPanel } from './utils/streamPanel';
+import { matchListenerUrl } from './utils/urlMatch';
+
 const injectScript = (filePath, tag) => {
     const node = document.getElementsByTagName(tag)[0];
     if (!node) {
@@ -14,16 +20,16 @@ const injectScript = (filePath, tag) => {
 
 // 通知后台更新当前标签页的工具栏徽标
 // enabled：已成功注入桥接脚本时显示“ON”，其余页面清除
-function updateActionBadge(enabled) {
+function updateActionBadge(page, listenerId = '') {
     try {
-        chrome.runtime.sendMessage({ type: 'set-action-badge', enabled }, () => {
+        chrome.runtime.sendMessage({ type: 'set-action-badge', listenerId, page }, () => {
             // 读取 lastError，避免扩展重载后旧页面报“消息端口已关闭”
             void chrome.runtime.lastError;
         });
     } catch (error) {
         console.warn('FunScript Flow: 更新徽标状态失败:', error);
     }
-}
+};
 
 function getTopDomain() {
     const currentDomain = window.location.host.toLowerCase();
@@ -34,6 +40,18 @@ function getTopDomain() {
 
     return topDomain;
 }
+
+const currentUrl = new URL(window.location.href);
+// 获取 Origin 
+const origin = currentUrl.origin;
+
+// 获取 Referer (通常防盗链需要的是当前页面的完整 URL，而不是 document.referrer)
+const referer = currentUrl.href;
+const page = {
+    origin,
+    referer,
+    cookie: document.cookie
+};
 
 const topDomain = getTopDomain();
 let injected = false;
@@ -52,10 +70,14 @@ if (topDomain === 'xhamster.com' && pathname.match(/\/videos\/\w+/)) {
 if (topDomain === 'x.com' && pathname.match(/\/\w+\/status\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('xcom.js'), 'body') || injected;
 }
+// redtube.com的不好使 暂时注释掉
+// if (topDomain === 'redtube.com' && pathname.match(/\/\w+/)) {
+//     injected = injectScript(chrome.runtime.getURL('redt.js'), 'body') || injected;
+// }
 
 if (injected) {
     // 注入成功后在工具栏图标上显示“ON”徽标，其余页面清除徽标
-    updateActionBadge(injected);
+    updateActionBadge(page);
 }
 
 // 监听桥接脚本回传的数据
@@ -64,7 +86,7 @@ const handleMessage = async (event) => {
     if (event.data.type === 'get-xv-info') {
         try {
             // 消息格式 { type: 'get-xv-info', data: [ { videoTitle: '视频标题', videoUrl: window['html5player'].sUrlLow, quality: 'low', format: 'mp4' } ] }
-            chrome.runtime.sendMessage({ type: 'video-info', data: event.data, pageInfo: event.data.page });
+            chrome.runtime.sendMessage({ type: 'video-info', data: event.data, pageInfo: page });
         } catch (error) {
             console.error('Error in message handler:', error);
         } finally {
@@ -76,3 +98,425 @@ const handleMessage = async (event) => {
 };
 
 window.addEventListener('message', handleMessage);
+
+// ===================== 源网页流式同步 (streamWithSourcePage) =====================
+const LISTENER_STORAGE_KEY = 'funscript_listeners_list';
+const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1';
+const STREAM_IDLE_RESTART_MS = 4000;
+
+const VideoFlow =
+    oflowPkg.VideoFlow ||
+    (oflowPkg.default && oflowPkg.default.VideoFlow) ||
+    oflowPkg.default;
+
+const DEFAULT_SOURCE_STREAM_CONFIG = {
+    ...DEFAULT_STREAM_CONFIG,
+    detrendWindow: 1.5,
+    normWindow: 4,
+};
+
+const STREAM_LIVE_KEYS = [...STREAM_SLIDERS.map((slider) => slider.key), STREAM_FLIP.key];
+
+function storageLocalGet(keys) {
+    return new Promise((resolve) => {
+        try {
+            chrome.storage.local.get(keys, (result) => resolve(result || {}));
+        } catch (error) {
+            resolve({});
+        }
+    });
+}
+
+function sendToBackground(message) {
+    return new Promise((resolve) => {
+        try {
+            chrome.runtime.sendMessage(message, (response) => {
+                if (chrome.runtime.lastError) {
+                    resolve({ success: false, error: chrome.runtime.lastError.message });
+                    return;
+                }
+                resolve(response || { success: false, error: '无响应' });
+            });
+        } catch (error) {
+            resolve({ success: false, error: error.message });
+        }
+    });
+}
+
+const callHowlApi = (endpoint, data = {}) => sendToBackground({ action: 'howl_api', endpoint, data });
+
+// 与扩展页面一致：支持普通包含、通配符（*）与正则，见 utils/urlMatch
+
+// 与扩展页面 handleCalculated 一致：减去均值背景后取最大分量
+function computeVelocity(direction) {
+    if (!direction) return 0;
+    if (direction.zones && direction.zones.length > 0) {
+        const bgU = direction.u;
+        const bgV = direction.v;
+        let maxAbsSpeed = 0;
+        let velocity = 0;
+        for (const zone of direction.zones) {
+            const du = zone.u - bgU;
+            const dv = zone.v - bgV;
+            const absU = Math.abs(du);
+            const absV = Math.abs(dv);
+            const speed = absV > absU ? dv : du;
+            const absSpeed = Math.max(absU, absV);
+            if (absSpeed > maxAbsSpeed) {
+                maxAbsSpeed = absSpeed;
+                velocity = speed;
+            }
+        }
+        return velocity;
+    }
+    return Math.abs(direction.v) > Math.abs(direction.u) ? direction.v : direction.u;
+}
+
+// 在源网页内实时计算光流并推送到设备
+class SourcePageStreamer {
+    constructor(video, streamConfig) {
+        this.video = video;
+        this.config = streamConfig;
+        this.processor = null;
+        this.flow = null;
+        this.timer = null;
+        this.baseTimeMs = null;
+        this.pulseIndex = 0;
+        this.lastPulseAt = 0;
+        this.lastErrorAt = 0;
+        this.lastRestartAt = 0;
+        this.restarting = false;
+        this.running = false;
+    }
+
+    buildStartPayload() {
+        return {
+            pulse_rate_hz: Math.max(1, Math.round(this.config.pulseRateHz)),
+            buffer_size: Math.max(2, Math.round(this.config.bufferSize)),
+            interpolate: !!this.config.interpolate,
+            title: document.title || 'Source page',
+        };
+    }
+
+    async start() {
+        if (this.running) return;
+        this.video.setAttribute('crossorigin', 'anonymous');
+        // 等待视频加载完成 (readyState >= 2: HAVE_CURRENT_DATA)
+        if (!this.video || this.video.readyState < 2) {
+            await new Promise((resolve) => {
+                const handler = () => {
+                    this.video.removeEventListener('waiting', handler);
+                    this.video.removeEventListener('error', handler);
+                    resolve();
+                };
+                this.video.addEventListener('waiting', handler);
+                this.video.addEventListener('error', handler);
+            });
+        }
+
+        this.running = true;
+
+        const result = await callHowlApi('/start_stream', this.buildStartPayload());
+        if (!result.success) {
+            this.running = false;
+            this.warn(`启动流式输出失败: ${result.error}`);
+            return;
+        }
+        if (!this.running) return;
+
+        this.processor = new StreamingFunscriptProcessor({
+            detrendWindow: this.config.detrendWindow,
+            normWindow: this.config.normWindow,
+            amplitudeWindow: this.config.amplitudeWindow,
+            volume: this.config.volume,
+            freqEnergyProportion: this.config.freqEnergyProportion,
+            directionalFreqShift: this.config.directionalFreqShift,
+            flipDirectionalFreqShift: this.config.flipDirectionalFreqShift,
+            positionalEffectStrength: this.config.positionalEffectStrength,
+        });
+        this.baseTimeMs = null;
+        this.pulseIndex = 0;
+        this.lastPulseAt = 0;
+        this.lastErrorAt = 0;
+        this.lastRestartAt = 0;
+
+        if (!this.startFlow()) {
+            this.stop('无法读取视频帧');
+            return;
+        }
+
+        this.timer = setInterval(() => this.tick(), 10);
+        console.log('FunScript Flow: 源网页流式输出已启动。');
+    }
+
+    startFlow() {
+        try {
+            this.flow = new VideoFlow(this.video);
+            this.flow.onCalculated((direction) => this.onFlow(direction));
+            this.flow.startCapture();
+            return true;
+        } catch (error) {
+            console.warn('FunScript Flow: 启动光流采集失败。', error);
+            return false;
+        }
+    }
+
+    // 悬浮面板实时参数：交给合成器做渐变平滑
+    setLiveOptions(partial = {}) {
+        if (!this.processor) return;
+        const live = {};
+        for (const key of STREAM_LIVE_KEYS) {
+            if (key in partial) live[key] = partial[key];
+        }
+        this.processor.setOptions(live);
+    }
+
+    // 参数整体重置后应用：实时参数立即生效，起始参数触发重建
+    applyConfig() {
+        if (!this.running) return;
+        const live = {};
+        for (const key of STREAM_LIVE_KEYS) live[key] = this.config[key];
+        this.setLiveOptions(live);
+        this.restart('参数重置');
+    }
+
+    onFlow(direction) {
+        if (!this.running || !this.processor) return;
+        const video = this.video;
+        if (!video || video.paused || video.ended || video.readyState < 3) return;
+
+        const tMs = video.currentTime * 1000;
+        this.processor.addSample(tMs, computeVelocity(direction));
+        if (this.baseTimeMs === null) {
+            this.baseTimeMs = tMs;
+            this.pulseIndex = 0;
+            this.lastPulseAt = Date.now();
+        }
+    }
+
+    tick() {
+        if (!this.running || !this.processor || this.restarting) return;
+        if (this.baseTimeMs === null) return;
+        const video = this.video;
+        if (!video) return;
+
+        const intervalMs = 1000 / Math.max(1, Math.round(this.config.pulseRateHz));
+        const nowMs = video.currentTime * 1000;
+        const pulses = [];
+
+        let guard = 0;
+        while (nowMs - this.baseTimeMs >= this.pulseIndex * intervalMs && guard < 120) {
+            pulses.push(this.processor.getPulseAt(this.baseTimeMs + this.pulseIndex * intervalMs));
+            this.pulseIndex++;
+            guard++;
+        }
+        if (pulses.length === 0) return;
+
+        // 缓冲时视频时间冻结，设备端长时间收不到脉冲会断开，恢复时先重建连接
+        if (this.lastPulseAt > 0 && Date.now() - this.lastPulseAt > STREAM_IDLE_RESTART_MS) {
+            this.lastPulseAt = Date.now();
+            this.restart('视频缓冲导致长时间无脉冲');
+            return;
+        }
+
+        this.lastPulseAt = Date.now();
+        callHowlApi('/stream_pulse', { pulses }).then((result) => {
+            if (!result.success) this.onPulseFailed(result.error);
+        });
+    }
+
+    onPulseFailed(error) {
+        const now = Date.now();
+        if (now - this.lastErrorAt < 2000) return;
+        this.lastErrorAt = now;
+        this.warn(`推送脉冲失败: ${error}`);
+        this.restart('推送脉冲失败');
+    }
+
+    async restart(reason) {
+        if (!this.running || this.restarting) return;
+        const now = Date.now();
+        if (now - this.lastRestartAt < 2000) return;
+
+        this.restarting = true;
+        this.lastRestartAt = now;
+        this.warn(`流式连接可能已断开（${reason}），正在重建…`);
+        try {
+            const result = await callHowlApi('/start_stream', this.buildStartPayload());
+            if (result.success) {
+                this.lastPulseAt = Date.now();
+                console.log('FunScript Flow: 源网页流式连接已重建。');
+            } else {
+                this.warn(`重建流式连接失败: ${result.error}`);
+            }
+        } finally {
+            this.restarting = false;
+        }
+    }
+
+    stop(reason) {
+        if (!this.running) return Promise.resolve();
+        this.running = false;
+        if (this.timer) { clearInterval(this.timer); this.timer = null; }
+        if (this.flow) {
+            try { this.flow.stopCapture(); } catch (_) { }
+            this.flow = null;
+        }
+        this.processor = null;
+        this.baseTimeMs = null;
+        this.pulseIndex = 0;
+        console.log(`FunScript Flow: 源网页流式输出已停止（${reason}）。`);
+        return callHowlApi('/stop_stream', {});
+    }
+
+    async seek() {
+        if (!this.running) return;
+        await this.stop('跳转进度');
+        await this.start();
+    }
+
+    warn(message) {
+        console.warn(`FunScript Flow: ${message}`);
+    }
+}
+
+// 绑定视频事件：播放→开始流式，暂停/结束→停止流式，跳转→重建流式
+const boundSourceVideos = new WeakSet();
+
+function bindSourcePageStreaming(selector, streamConfig) {
+    let streamer = null;
+    let boundVideo = null;
+    let panel = null;
+
+    const getStreamer = () => {
+        if (!streamer) streamer = new SourcePageStreamer(boundVideo, streamConfig);
+        return streamer;
+    };
+
+    // 源网页上的临时参数面板（不写入缓存）
+    const ensurePanel = () => {
+        if (panel) return;
+        panel = createStreamPanel({
+            config: streamConfig,
+            getStatus: () => {
+                if (streamer && streamer.running) return '流式运行中';
+                if (!boundVideo) return '等待视频';
+                return boundVideo.paused ? '未播放' : '准备中';
+            },
+            onLiveChange: (partial) => {
+                Object.assign(streamConfig, partial);
+                if (streamer) streamer.setLiveOptions(partial);
+            },
+            onStartChange: (partial) => {
+                const changed = Object.keys(partial).some(
+                    (key) => STREAM_START_KEYS.includes(key) && streamConfig[key] !== partial[key]
+                );
+                Object.assign(streamConfig, partial);
+                if (changed && streamer && streamer.running) streamer.restart('参数调整');
+            },
+            onReset: (next) => {
+                Object.assign(streamConfig, next);
+                if (streamer) streamer.applyConfig();
+            },
+            onToggle: async () => {
+                if (!streamer || !streamer.running) {
+                    await streamer.start();
+                } else {
+                    await streamer.stop('面板切换停止');
+                }
+            },
+            onRetryFlow: async () => {
+                if (!streamer) return;
+                streamer.warn('光流加载失败，正在重试…');
+                await streamer.stop('手动重试光流');
+                await streamer.start();
+            },
+        });
+    };
+
+    const attach = (video) => {
+        if (!video || video === boundVideo || boundSourceVideos.has(video)) return;
+        boundSourceVideos.add(video);
+        boundVideo = video;
+        streamer = null;
+
+        video.addEventListener('play', () => getStreamer().start());
+        video.addEventListener('pause', () => { if (streamer) streamer.stop('视频已暂停'); });
+        video.addEventListener('ended', () => { if (streamer) streamer.stop('视频播放结束'); });
+        video.addEventListener('seeked', () => {
+            if (streamer && !video.paused) streamer.seek();
+        });
+
+        // 页面加载时视频可能已经在播放（自动播放）
+        if (!video.paused && !video.ended) getStreamer().start();
+
+        ensurePanel();
+    };
+
+    const existing = document.querySelector(selector);
+    if (existing) {
+        attach(existing);
+        return;
+    }
+
+    // 视频元素可能晚于 document_end 才插入（懒加载 / SPA）
+    const observer = new MutationObserver(() => {
+        const found = document.querySelector(selector);
+        if (found) {
+            observer.disconnect();
+            attach(found);
+        }
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+}
+
+async function initSourcePageStreaming(page) {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+
+    const [listenerStore, streamStore] = await Promise.all([
+        storageLocalGet(LISTENER_STORAGE_KEY),
+        storageLocalGet(STREAM_CONFIG_STORAGE_KEY),
+    ]);
+
+    // 监听器是数组；兼容旧版单条规则对象，以及数组被序列化成 {0:..,1:..} 的情况
+    const rawListeners = listenerStore[LISTENER_STORAGE_KEY];
+    let listeners = [];
+    if (Array.isArray(rawListeners)) {
+        listeners = rawListeners;
+    } else if (rawListeners && typeof rawListeners === 'object') {
+        if (typeof rawListeners.url === 'string') {
+            listeners = [rawListeners];
+        } else {
+            listeners = Object.values(rawListeners).filter(
+                (item) => item && typeof item === 'object' && typeof item.url === 'string'
+            );
+        }
+    }
+    if (listeners.length === 0) return;
+
+    const streamConfig = { ...DEFAULT_SOURCE_STREAM_CONFIG, ...(streamStore[STREAM_CONFIG_STORAGE_KEY] || {}) };
+    const pageUrl = window.location.href;
+    const boundSelectors = new Set();
+
+    for (const item of listeners) {
+        if (!item || !item.videoSelector) continue;
+        if (!matchListenerUrl(item.url, pageUrl)) continue;
+        if (boundSelectors.has(item.videoSelector)) continue;
+        // 如果不是流式页面，就走插件解析
+        if (!item.streamWithSourcePage) {
+            // 如果找到了匹配项就发消息
+            updateActionBadge(page, item.id);
+        } else {
+            // 如果是流式页面，就绑定视频元素
+            boundSelectors.add(item.videoSelector);
+            bindSourcePageStreaming(item.videoSelector, streamConfig);
+        }
+
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initSourcePageStreaming, { once: true });
+} else {
+    initSourcePageStreaming(page);
+}

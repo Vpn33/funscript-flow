@@ -49,7 +49,17 @@ async function setActionBadge(enabled, tabId) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // content script 通知更新当前标签页的徽标状态
     if (message.type === 'set-action-badge') {
-        setActionBadge(Boolean(message.enabled), sender.tab?.id)
+        if (message.listenerId && message.listenerId != '') {
+            // 设置当前标签页的监听器ID
+            chrome.storage.session.set({
+                injectListener: {
+                    tabId: sender.tab?.id ?? null,
+                    listenerId: message.listenerId,
+                    page: message.page,
+                }
+            }).catch(() => { });
+        }
+        setActionBadge(true, sender.tab?.id)
             .then(() => sendResponse({ success: true }))
             .catch((error) => sendResponse({ success: false, error: error.message }));
         return true;
@@ -150,6 +160,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     }
                 }
                 await chrome.storage.session.remove('last_video_info');
+                sendResponse({ success: true, info });
+            } catch (err) {
+                sendResponse({ success: false, error: err.message });
+            }
+        })();
+        return true; // 保持异步消息通道
+    }
+
+    if (message.type === 'get-inject-listener') {
+        if (!chrome.storage.session) {
+            sendResponse({ success: false });
+            return;
+        }
+        (async () => {
+            try {
+                const result = await chrome.storage.session.get('injectListener');
+                const info = result.injectListener;
+                if (!info) {
+                    sendResponse({ success: false });
+                    return;
+                }
+
+                if (info.tabId != null) {
+                    try {
+                        await chrome.tabs.get(info.tabId);
+                    } catch (_) {
+                        sendResponse({ success: false });
+                        return;
+                    }
+                }
+                await chrome.storage.session.remove('injectListener');
                 sendResponse({ success: true, info });
             } catch (err) {
                 sendResponse({ success: false, error: err.message });

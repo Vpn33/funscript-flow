@@ -27,17 +27,7 @@
     var flashvars = getFlashvarsNameFromScripts() || getFlashvarsNameFromWindow();
     if (!flashvars) return;
     var mediaDefinitions = window[flashvars].mediaDefinitions;
-    const currentUrl = new URL(window.location.href);
-    // 获取 Origin 
-    const origin = currentUrl.origin;
 
-    // 获取 Referer (通常防盗链需要的是当前页面的完整 URL，而不是 document.referrer)
-    const referer = currentUrl.href;
-    const page = {
-        origin,
-        referer,
-        cookie: document.cookie
-    };
     let mediaInfo = mediaDefinitions.map(item => ({
         videoTitle: window[flashvars].video_title,
         videoUrl: item.videoUrl,
@@ -47,7 +37,6 @@
 
     window.postMessage({
         type: 'get-xv-info',
-        data: mediaInfo,
-        page,
+        data: mediaInfo
     });
 })();

@@ -63,7 +63,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                                }}</span>
+                            }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -128,6 +128,7 @@
                 <div class="card">
                     <div class="card-header">
                         <span>🌊 实时流式输出</span>
+                        <button class="btn btn-small" @click="resetStreamConfig">重置默认</button>
                     </div>
 
                     <div class="setting-group">
@@ -166,55 +167,21 @@
                         <div class="tip-text" style="margin-bottom: 12px;">
                             💡 以下参数可在流式过程中实时调整，约 0.3 秒渐变平滑过渡。
                         </div>
-                        <div class="setting-item">
+                        <div class="setting-item" v-for="slider in STREAM_SLIDERS" :key="slider.key">
                             <div class="setting-row">
-                                <label>振幅窗口 (秒):</label>
-                                <span class="slider-value">{{ streamConfig.amplitudeWindow.toFixed(2) }}</span>
+                                <label>{{ slider.label }}:</label>
+                                <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
+                                    }}</span>
                             </div>
-                            <input type="range" min="0.1" max="2" step="0.05"
-                                v-model.number="streamConfig.amplitudeWindow" />
-                            <div class="tip-text">💡 对应设备端 amplitudeWindow，越大越平滑。</div>
+                            <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
+                                v-model.number="streamConfig[slider.key]" />
+                            <div class="tip-text">💡 {{ slider.tip }}</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
-                                <label>音量:</label>
-                                <span class="slider-value">{{ streamConfig.volume.toFixed(2) }}</span>
+                                <label><input type="checkbox" v-model="streamConfig[STREAM_FLIP.key]" />
+                                    {{ STREAM_FLIP.label }}</label>
                             </div>
-                            <input type="range" min="0" max="1" step="0.01" v-model.number="streamConfig.volume" />
-                            <div class="tip-text">💡 对应 volume，越大整体强度越高、动态范围越小。</div>
-                        </div>
-                        <div class="setting-item">
-                            <div class="setting-row">
-                                <label>频率能量占比:</label>
-                                <span class="slider-value">{{ streamConfig.freqEnergyProportion.toFixed(2) }}</span>
-                            </div>
-                            <input type="range" min="0" max="1" step="0.01"
-                                v-model.number="streamConfig.freqEnergyProportion" />
-                            <div class="tip-text">💡 对应 freqEnergyProportion，决定频率更多来自位置还是能量。</div>
-                        </div>
-                        <div class="setting-item">
-                            <div class="setting-row">
-                                <label>方向频移:</label>
-                                <span class="slider-value">{{ streamConfig.directionalFreqShift.toFixed(2) }}</span>
-                            </div>
-                            <input type="range" min="0" max="1" step="0.01"
-                                v-model.number="streamConfig.directionalFreqShift" />
-                            <div class="tip-text">💡 对应 directionalFreqShift，上下行程的频差。</div>
-                        </div>
-                        <div class="setting-item">
-                            <div class="setting-row">
-                                <label><input type="checkbox" v-model="streamConfig.flipDirectionalFreqShift" />
-                                    翻转方向频移</label>
-                            </div>
-                        </div>
-                        <div class="setting-item">
-                            <div class="setting-row">
-                                <label>位置效应强度:</label>
-                                <span class="slider-value">{{ streamConfig.positionalEffectStrength.toFixed(2) }}</span>
-                            </div>
-                            <input type="range" min="0" max="1" step="0.01"
-                                v-model.number="streamConfig.positionalEffectStrength" />
-                            <div class="tip-text">💡 对应 positionalEffectStrength，低位置偏 A、高位置偏 B 的程度。</div>
                         </div>
                     </fieldset>
                 </div>
@@ -271,7 +238,7 @@
                             <div class="item-actions">
                                 <button class="btn btn-small btn-primary"
                                     :disabled="phase === 'capturing' || phase === 'processing'"
-                                    @click="loadNetworkVideo(item, true)">抓取</button>
+                                    @click="loadNetworkVideo(null, item, true)">抓取</button>
                                 <button class="btn btn-small" @click="editListener(item)">改</button>
                                 <button class="btn btn-small btn-danger-outline"
                                     @click="deleteListener(item.id)">删</button>
@@ -287,7 +254,10 @@
 
                 <!-- 光流设置卡片 -->
                 <div class="card">
-                    <div class="card-header">分析参数设置</div>
+                    <div class="card-header">
+                        <span>分析参数设置</span>
+                        <button class="btn btn-small" @click="resetAnalysisConfig">重置默认</button>
+                    </div>
 
                     <div class="setting-group">
                         <label class="setting-label">全局运动平衡：</label>
@@ -449,6 +419,8 @@ import {
     buildFunscript,
 } from '../utils/funscript'
 import { StreamingFunscriptProcessor } from '../utils/streamPulse'
+import { DEFAULT_STREAM_CONFIG, STREAM_SLIDERS, STREAM_FLIP } from '../utils/streamSettings'
+import { matchListenerUrl } from '../utils/urlMatch'
 import { FunConverter, FunMapper } from 'funscript-utils'
 
 const VideoFlow =
@@ -468,23 +440,14 @@ const getInitialConfig = () => {
 const config = reactive(getInitialConfig())
 watch(() => config, (newConfig) => {
     try { localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(newConfig)) } catch (e) { }
+    // 去趋势/归一化窗口会传给 content 脚本的流式合成器
+    syncStreamConfigToStorage()
 }, { deep: true })
 
 // 实时流式输出配置
 const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1'
 const getInitialStreamConfig = () => {
-    const baseConfig = {
-        pulseRateHz: 10,
-        bufferSize: 3,
-        interpolate: false,
-        showAdvanced: false,
-        amplitudeWindow: 0.5,
-        volume: 0.5,
-        freqEnergyProportion: 0.5,
-        directionalFreqShift: 0.25,
-        flipDirectionalFreqShift: false,
-        positionalEffectStrength: 0.5,
-    }
+    const baseConfig = { ...DEFAULT_STREAM_CONFIG, showAdvanced: false }
     try {
         const saved = localStorage.getItem(STREAM_CONFIG_STORAGE_KEY)
         if (saved) return Object.assign(baseConfig, JSON.parse(saved))
@@ -494,7 +457,19 @@ const getInitialStreamConfig = () => {
 const streamConfig = reactive(getInitialStreamConfig())
 watch(() => streamConfig, (newConfig) => {
     try { localStorage.setItem(STREAM_CONFIG_STORAGE_KEY, JSON.stringify(newConfig)) } catch (e) { }
+    syncStreamConfigToStorage()
 }, { deep: true })
+
+function resetStreamConfig() {
+    Object.assign(streamConfig, DEFAULT_STREAM_CONFIG)
+    addLog('流式参数已重置为默认值。', 'good')
+}
+
+function resetAnalysisConfig() {
+    Object.assign(config, { ...DEFAULT_CONFIG, showAdvanced: true, balanceMode: 'mean', useRoi: false })
+    clearRoi()
+    addLog('分析参数已重置为默认值。', 'good')
+}
 
 const isStreaming = ref(false)
 const isStartingStream = ref(false)
@@ -540,7 +515,7 @@ const editingListener = reactive({ id: '', url: '', videoSelector: 'video', titl
 const matchedListenerIds = ref([])
 const currentPageUrl = ref('')
 const LISTENER_STORAGE_KEY = 'funscript_listeners_list'
-let hasAutoTriggered = false
+let currentInjectPage = null;
 
 function extractVideoInfoArray(payload) {
     if (Array.isArray(payload)) return payload
@@ -626,10 +601,30 @@ function loadListenerConfig() {
             if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
         }
     } catch (e) { }
+    syncListenersToStorage()
     checkCurrentPage()
 }
 
-function saveListenerConfig() { localStorage.setItem(LISTENER_STORAGE_KEY, JSON.stringify(listeners.value)) }
+// 同步到 chrome.storage.local，供各个网页的 content 脚本读取
+function syncListenersToStorage() {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return
+    // 必须转成纯数组：响应式数组直接写入会被序列化成 {0:..,1:..} 的普通对象
+    const plainListeners = JSON.parse(JSON.stringify(listeners.value || []))
+    chrome.storage.local.set({ [LISTENER_STORAGE_KEY]: plainListeners }, () => { void chrome.runtime.lastError })
+}
+
+function syncStreamConfigToStorage() {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return
+    chrome.storage.local.set({
+        [STREAM_CONFIG_STORAGE_KEY]: {
+            ...streamConfig,
+            detrendWindow: config.detrendWindow,
+            normWindow: config.normWindow,
+        },
+    }, () => { void chrome.runtime.lastError })
+}
+
+function saveListenerConfig() { localStorage.setItem(LISTENER_STORAGE_KEY, JSON.stringify(listeners.value)); syncListenersToStorage() }
 function startAddListener() { isEditing.value = true; editingListener.id = Date.now().toString(); editingListener.url = ''; editingListener.videoSelector = 'video'; editingListener.titleSelector = 'title'; editingListener.streamWithSourcePage = false }
 function editListener(item) { isEditing.value = true; Object.assign(editingListener, item) }
 function deleteListener(id) { if (confirm('确定删除该监听规则吗？')) { listeners.value = listeners.value.filter(l => l.id !== id); saveListenerConfig(); checkCurrentPage() } }
@@ -643,34 +638,39 @@ function saveListener() {
 }
 
 async function checkCurrentPage() {
-    if (listeners.value.length === 0) { matchedListenerIds.value = []; return }
-    let pageUrl = ''
-    if (typeof chrome !== 'undefined' && chrome.tabs) {
-        try { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); if (tab && tab.url) pageUrl = tab.url } catch (e) { }
-    } else { pageUrl = window.location.href }
-    currentPageUrl.value = pageUrl
-    if (!pageUrl) { matchedListenerIds.value = []; return }
+    chrome.runtime.sendMessage({ type: 'get-inject-listener' }, (response) => {
+        if (chrome.runtime.lastError || !response || !response.success || !response.info) return;
+        const injectListener = response.info;
+        const matchedItem = listeners.value.find(l => l.id === injectListener.listenerId)
+        currentInjectPage = response;
 
-    const matches = []
-    for (const item of listeners.value) {
-        if (!item.url) continue
-        let isMatch = false
-        if (item.url.includes('*')) {
-            const pattern = item.url.replace(/\*/g, '.*')
-            try { isMatch = new RegExp(`^${pattern}$`, 'i').test(pageUrl) } catch (e) { }
-        } else { isMatch = pageUrl.toLowerCase().includes(item.url.toLowerCase()) }
-        if (isMatch) matches.push(item.id)
-    }
-    matchedListenerIds.value = matches
-
-    if (!hasAutoTriggered && matches.length > 0) {
-        hasAutoTriggered = true
-        const matchedItem = listeners.value.find(l => l.id === matches[0])
-        if (matchedItem) { addLog('检测到匹配的规则，正在自动尝试抓取视频…', 'good'); setTimeout(() => loadNetworkVideo(matchedItem, false), 500) }
-    }
+        let matches = [];
+        matches.push(matchedItem.id)
+        matchedListenerIds.value = matches
+        if (matchedItem) {
+            if (injectListener.page) {
+                chrome.runtime.sendMessage({
+                    action: 'set-hls-headers',
+                    info: injectListener.page
+                }, (response) => {
+                    if (response && response.success) {
+                        addLog('防盗链请求头规则已更新', 'good')
+                    }
+                    addLog('检测到匹配的规则，正在自动尝试抓取视频…', 'good');
+                    setTimeout(() => loadNetworkVideo(injectListener.tabId, matchedItem, false), 500)
+                })
+            } else {
+                addLog('检测到匹配的规则，正在自动尝试抓取视频…', 'good');
+                setTimeout(() => loadNetworkVideo(injectListener.tabId, matchedItem, false), 500)
+            }
+        }
+    });
 }
 
-async function loadNetworkVideo(listenerItem, isManual = true) {
+async function loadNetworkVideo(tabId, listenerItem, isManual = true) {
+    if (!tabId) {
+        tabId = currentInjectPage.info.tabId;
+    }
     const isMatched = matchedListenerIds.value.includes(listenerItem.id)
     if (!isMatched && isManual) {
         if (!confirm(`当前网页URL未匹配规则 "${listenerItem.url}"\n\n是否仍要尝试强制抓取？`)) return;
@@ -679,10 +679,10 @@ async function loadNetworkVideo(listenerItem, isManual = true) {
 
     if (typeof chrome !== 'undefined' && chrome.tabs && chrome.scripting) {
         try {
-            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+            const tab = await chrome.tabs.get(tabId);
             if (!tab) throw new Error('未找到活动标签页')
             const results = await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
+                target: { tabId },
                 func: (videoSel, titleSel) => {
                     let videoSrc = ''; let titleText = document.title
                     const videoEl = document.querySelector(videoSel)
@@ -1318,6 +1318,8 @@ function finishAndSave() {
 
 onMounted(() => {
     loadLibrary(); loadListenerConfig(); fetchHowlConfig();
+    // 首次打开时把现有配置同步给 content 脚本
+    syncStreamConfigToStorage();
     if (typeof chrome !== 'undefined' && chrome.runtime) {
         chrome.runtime.onMessage.addListener(handleRuntimeMessage)
         // 先注册监听，再读取缓存，处理“页面已打开但插件后打开”的场景

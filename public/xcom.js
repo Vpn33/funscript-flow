@@ -257,6 +257,9 @@
             `${(tweet.author && tweet.author.screen_name) || fallback.username}_${tweet.id || fallback.id}`;
         const mediaList = (tweet.media && (tweet.media.all || tweet.media.videos)) || [];
         const mediaInfo = [];
+        if (title.length > 100) {
+            title = title.slice(0, 100);
+        }
 
         mediaList.forEach((media) => {
             // 只处理视频，过滤图片和 GIF
@@ -355,21 +358,9 @@
                 console.warn('[xcom] 当前推文没有可用的视频源');
                 return;
             }
-            const currentUrl = new URL(window.location.href);
-            // 获取 Origin 
-            const origin = currentUrl.origin;
-
-            // 获取 Referer (通常防盗链需要的是当前页面的完整 URL，而不是 document.referrer)
-            const referer = currentUrl.href;
-            const page = {
-                origin,
-                referer,
-                cookie: document.cookie
-            };
 
             window.postMessage({
                 type: 'get-xv-info',
-                page,
                 data: mediaInfo,
             });
         } catch (error) {
