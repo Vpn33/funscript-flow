@@ -1,8 +1,8 @@
 ﻿<template>
     <div class="app-container">
         <header class="app-header">
-            <h1>Oflow → Funscript 生成器</h1>
-            <div class="subtitle">将视频光流转化为互动脚本 (独立页面版)</div>
+            <h1>Funscript Flow 生成器</h1>
+            <div class="subtitle">根据视频光流计算转化为Funscript脚本或Howl数据流</div>
         </header>
 
         <div class="main-grid">
@@ -63,7 +63,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                            }}</span>
+                                }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -171,7 +171,7 @@
                             <div class="setting-row">
                                 <label>{{ slider.label }}:</label>
                                 <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                    }}</span>
+                                }}</span>
                             </div>
                             <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                 v-model.number="streamConfig[slider.key]" />

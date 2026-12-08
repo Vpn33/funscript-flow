@@ -260,7 +260,7 @@ async function callHowlApi(endpoint, data = {}, port = 4695, method = 'POST') {
 
         // 检查Howl服务是否启用
         if (!config.howlEnabled) {
-            console.log('Howl-faptap: Howl服务已禁用，跳过API调用');
+            console.log('Funscript Flow: Howl服务已禁用，跳过API调用');
             return {
                 success: false,
                 error: 'Howl服务已禁用'
@@ -290,7 +290,7 @@ async function callHowlApi(endpoint, data = {}, port = 4695, method = 'POST') {
 
         const url = `${serverAddress}:${port}${endpoint}`;
 
-        console.log('Howl-faptap: 调用Howl API:', url, '方法:', method, '数据:', data);
+        console.log('Funscript Flow: 调用Howl API:', url, '方法:', method, '数据:', data);
 
         const headers = {
             'Content-Type': 'application/json',
@@ -315,7 +315,7 @@ async function callHowlApi(endpoint, data = {}, port = 4695, method = 'POST') {
 
         // 检查响应状态
         if (!response.ok) {
-            const errorMessage = `Howl-faptap: HTTP错误状态码: ${response.status}`;
+            const errorMessage = `Funscript Flow: HTTP错误状态码: ${response.status}`;
             console.log(errorMessage);
             return {
                 success: false,
@@ -335,14 +335,14 @@ async function callHowlApi(endpoint, data = {}, port = 4695, method = 'POST') {
             };
         } catch (jsonError) {
             // 处理非JSON响应
-            console.log('Howl-faptap: Howl API返回text文本响应:', text.substring(0, 100) + '...');
+            console.log('Funscript Flow: Howl API返回text文本响应:', text.substring(0, 100) + '...');
             return {
                 success: true,
                 data: text
             };
         }
     } catch (error) {
-        console.log('Howl-faptap: 调用Howl API失败:', error);
+        console.log('Funscript Flow: 调用Howl API失败:', error);
         return {
             success: false,
             error: error.message || '未知错误'
@@ -373,7 +373,7 @@ async function loadFunscript(title, funscriptContent) {
 
         // 验证funscriptContent是否有效
         if (!finalFunscriptContent || typeof finalFunscriptContent !== 'string') {
-            console.log('Howl-faptap: 无效的funscript内容');
+            console.log('Funscript Flow: 无效的funscript内容');
             return {
                 success: false,
                 error: '无效的funscript内容'
@@ -385,7 +385,7 @@ async function loadFunscript(title, funscriptContent) {
             funscript: finalFunscriptContent
         });
     } catch (error) {
-        console.log('Howl-faptap: 加载funscript失败:', error);
+        console.log('Funscript Flow: 加载funscript失败:', error);
         return {
             success: false,
             error: error.message || '未知错误'
@@ -407,7 +407,7 @@ async function stopPlayer() {
 async function seekPlayer(position) {
     // 验证position是否为有效数字
     if (isNaN(position) || position < 0) {
-        console.log('Howl-faptap: 无效的跳转位置:', position);
+        console.log('Funscript Flow: 无效的跳转位置:', position);
         return {
             success: false,
             error: '无效的跳转位置'
@@ -422,7 +422,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // 只处理带 action 的控制类消息，其他消息（如 type: 'fetch-json'）交给其他监听器
     if (!action) return;
 
-    console.log('FunScript Flow: 收到来自content.js的消息:', action);
+    console.log('Funscript Flow: 收到来自content.js的消息:', action);
 
     // 使用异步处理所有消息
     (async () => {
