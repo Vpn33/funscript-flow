@@ -63,7 +63,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                                }}</span>
+                            }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -171,7 +171,7 @@
                             <div class="setting-row">
                                 <label>{{ slider.label }}:</label>
                                 <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                }}</span>
+                                    }}</span>
                             </div>
                             <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                 v-model.number="streamConfig[slider.key]" />
@@ -190,7 +190,16 @@
                 <div class="card">
                     <div class="card-header">
                         <span>网页视频监听器 ({{ listeners.length }})</span>
-                        <button v-if="!isEditing" class="btn btn-small" @click="startAddListener">+ 添加</button>
+                        <div class="btn-group-listeners">
+                            <button class="btn btn-small btn-secondary" title="从 JSON 文件导入监听器配置" @click="handleImport">
+                                ⬇️ 导入
+                            </button>
+                            <button class="btn btn-small btn-secondary" title="导出为 JSON 文件" @click="handleExport">
+                                ⬆️ 导出
+                            </button>
+                            <button v-if="!isEditing" class="btn btn-small" @click="startAddListener">➕ 添加</button>
+                        </div>
+
                     </div>
 
                     <!-- 编辑区 -->
@@ -645,6 +654,62 @@ function saveListener() {
     if (index !== -1) listeners.value[index] = { ...editingListener }
     else listeners.value.push({ ...editingListener })
     saveListenerConfig(); isEditing.value = false; checkCurrentPage(); addLog('监听规则已保存', 'good')
+}
+
+// 导出为 JSON 文件
+function handleExport() {
+    const data = JSON.stringify(listeners.value, null, 2);
+    const blob = new Blob([data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `FunscriptFlow-listeners-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    addLog(`已导出 ${listeners.value.length} 条监听规则`, 'good')
+}
+
+// 从 JSON 文件导入
+function handleImport() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        addLog(`正在导入：${file.name}…`);
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            try {
+                const imported = JSON.parse(event.target.result);
+                if (!Array.isArray(imported)) {
+                    alert('无效的监听器配置：必须是数组格式');
+                    return;
+                }
+                let addedCount = 0;
+                let newItem = [];
+                for (const item of imported) {
+                    if (!item.url || !Object.keys(item).some(k => ['videoSelector', 'titleSelector'].includes(k))) continue;
+                    const index = listeners.value.findIndex(l => l.id === item.id || l.url === item.url);
+                    if (index !== -1) {
+                        // 更新已有规则
+                        listeners.value[index] = { ...item };
+                    } else {
+                        // 添加新规则
+                        newItem = { ...item, id: Date.now().toString() + Math.random().toString(36).slice(2) };
+                        listeners.value.push(newItem);
+                        addedCount++;
+                    }
+                }
+                saveListenerConfig(); checkCurrentPage();
+                addLog(`导入成功：新增 ${addedCount} 条规则`, 'good');
+            } catch (err) {
+                alert('JSON 格式错误：' + err.message);
+            }
+        };
+        reader.readAsText(file);
+    };
+    input.click();
 }
 
 async function checkCurrentPage() {
@@ -1851,6 +1916,13 @@ function stopStreaming(reason = '手动停止') {
     border-color: #555;
 }
 
+.btn-group-listeners {
+    display: flex;
+    justify-content: right;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
 .flex-1 {
     flex: 1;
 }
@@ -2098,6 +2170,19 @@ input[type="range"]::-moz-range-thumb {
     display: flex;
     justify-content: space-between;
     align-items: center;
+}
+
+.listener-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.listener-count {
+    color: #777;
+    font-size: 12px;
+    margin-left: auto;
 }
 
 .listener-item.is-matched {
