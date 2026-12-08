@@ -63,7 +63,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                            }}</span>
+                                }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -171,7 +171,7 @@
                             <div class="setting-row">
                                 <label>{{ slider.label }}:</label>
                                 <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                    }}</span>
+                                }}</span>
                             </div>
                             <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                 v-model.number="streamConfig[slider.key]" />
@@ -598,6 +598,16 @@ function loadListenerConfig() {
         const saved = localStorage.getItem(LISTENER_STORAGE_KEY)
         if (saved) {
             listeners.value = JSON.parse(saved)
+            if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
+        } else {
+            let defaultListeners = [
+                { "id": "1796622742407", "streamWithSourcePage": true, "titleSelector": ".title-container h1", "url": "pornhub.com/view_video.php", "videoSelector": "video.mgp_videoElement" },
+                { "id": "1796626177500", "streamWithSourcePage": true, "titleSelector": "[data-role=\"video-title\"] h1", "url": "xhamster.com/videos/\\w+", "videoSelector": "video#xplayer__video" },
+                { "id": "1796627918957", "streamWithSourcePage": true, "titleSelector": ".page-title", "url": "xvideos.com/video.\\w+/\\w+", "videoSelector": "#html5video video" },
+                { "id": "1796628083080", "streamWithSourcePage": false, "titleSelector": ".title_video", "url": "rule34video.com/video/\\d+/\\w+", "videoSelector": ".fp-player video" },
+                { "id": "1796636098442", "streamWithSourcePage": false, "titleSelector": "h1", "url": "spankbang.com/\\w+/video/\\w+", "videoSelector": "video#main_video_player_html5_api" }
+            ];
+            listeners.value = defaultListeners
             if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
         }
     } catch (e) { }
