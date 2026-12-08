@@ -71,9 +71,9 @@ if (topDomain === 'x.com' && pathname.match(/\/\w+\/status\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('xcom.js'), 'body') || injected;
 }
 // redtube.com的不好使 暂时注释掉
-// if (topDomain === 'redtube.com' && pathname.match(/\/\w+/)) {
-//     injected = injectScript(chrome.runtime.getURL('redt.js'), 'body') || injected;
-// }
+if (topDomain === 'redtube.com' && pathname.match(/\/\w+/)) {
+    injected = injectScript(chrome.runtime.getURL('redt.js'), 'body') || injected;
+}
 
 if (injected) {
     // 注入成功后在工具栏图标上显示“ON”徽标，其余页面清除徽标

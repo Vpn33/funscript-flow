@@ -795,7 +795,7 @@ function applyNetworkVideo(src, title) {
     videoTitle = title.replace(/[\\/:*?"<>|]/g, '_') + '.funscript'
     currentUrl = src
 
-    addLog(`成功获取视频源: ${src.substring(0, 50)}...`, 'good')
+    addLog(`成功获取视频源: ${src}`, 'good')
     addLog(`标题: ${title}`, 'good')
 
     const videoEl = videoRef.value
