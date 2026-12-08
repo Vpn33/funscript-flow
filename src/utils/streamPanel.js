@@ -123,11 +123,6 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
             }
             .check { display: flex; align-items: center; gap: 6px; color: #ccc; cursor: pointer; }
             .check input { margin: 0; }
-            .setting-head { display: flex; justify-content: space-between; margin-bottom: 4px; }
-            .setting-head label { color: #ccc; }
-            .value { color: #4fc3f7; font-variant-numeric: tabular-nums; }
-            input[type="range"] { all: initial; box-sizing: border-box; width: 100%; accent-color: #4fc3f7; }
-            .tip { color: #777; font-size: 11px; margin-top: 2px; }
             .footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #333; padding-top: 8px; }
             .reset {
                 all: initial;

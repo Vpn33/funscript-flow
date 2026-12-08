@@ -109,11 +109,8 @@ const VideoFlow =
     (oflowPkg.default && oflowPkg.default.VideoFlow) ||
     oflowPkg.default;
 
-const DEFAULT_SOURCE_STREAM_CONFIG = {
-    ...DEFAULT_STREAM_CONFIG,
-    detrendWindow: 1.5,
-    normWindow: 4,
-};
+// 流式参数默认值与分析参数相互独立，统一来自 streamSettings，页面保存的配置会覆盖它
+const DEFAULT_SOURCE_STREAM_CONFIG = { ...DEFAULT_STREAM_CONFIG };
 
 const STREAM_LIVE_KEYS = [...STREAM_SLIDERS.map((slider) => slider.key), STREAM_FLIP.key];
 

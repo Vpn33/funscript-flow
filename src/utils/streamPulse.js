@@ -87,6 +87,9 @@ export class StreamingFunscriptProcessor {
         if (typeof partial.flipDirectionalFreqShift === 'boolean') {
             this.options.flipDirectionalFreqShift = partial.flipDirectionalFreqShift
         }
+        // 去趋势 / 归一化窗口只影响新样本的计算，直接更新即可立即生效
+        if (Number.isFinite(partial.detrendWindow)) this.options.detrendWindow = partial.detrendWindow
+        if (Number.isFinite(partial.normWindow)) this.options.normWindow = partial.normWindow
         for (const key of SMOOTHED_PARAMS) {
             if (Number.isFinite(partial[key])) this.target[key] = partial[key]
         }

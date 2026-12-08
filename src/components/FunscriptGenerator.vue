@@ -45,8 +45,9 @@
 
                     <!-- 操作按钮 -->
                     <div class="action-row">
-                        <input type="file" accept="video/*" :disabled="phase === 'capturing' || phase === 'processing'"
-                            @change="onFileChange" class="file-input" />
+                        <input type="file" accept="video/*,.ts"
+                            :disabled="phase === 'capturing' || phase === 'processing'" @change="onFileChange"
+                            class="file-input" />
 
                         <button v-if="phase !== 'capturing' && phase !== 'processing'" class="btn btn-primary"
                             :disabled="!videoLoaded || (config.useRoi && roi.w === 0) || isStreaming"
@@ -63,7 +64,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                                }}</span>
+                            }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -171,11 +172,11 @@
                             <div class="setting-row">
                                 <label>{{ slider.label }}:</label>
                                 <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                }}</span>
+                                    }}</span>
                             </div>
                             <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                 v-model.number="streamConfig[slider.key]" />
-                            <div class="tip-text">💡 {{ slider.tip }}</div>
+                            <div class="tip-text" v-html="slider.tip"></div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
@@ -298,7 +299,7 @@
                                 <input type="number" step="0.1" v-model.number="config.detrendWindow"
                                     class="number-input" />
                             </div>
-                            <div class="tip-text">💡 消除镜头平移带来的低频漂移。越长越关注慢动作 (推荐 1.5-3.0)。</div>
+                            <div class="tip-text">💡 消除镜头平移带来的低频漂移。越长越关注慢动作 (范围 [0.5~5.0] 推荐 1.5-3.0)。</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
@@ -306,7 +307,7 @@
                                 <input type="number" step="0.1" v-model.number="config.normWindow"
                                     class="number-input" />
                             </div>
-                            <div class="tip-text">💡 局部拉伸信号。越短越容易放大微小动作 (推荐 3.0-5.0)。</div>
+                            <div class="tip-text">💡 局部拉伸信号。越短越容易放大微小动作 (范围 [1.0~2.0] 推荐 3.0-5.0)。</div>
                         </div>
                         <div class="setting-item">
                             <div class="setting-row">
@@ -498,6 +499,8 @@ const STREAM_IDLE_RESTART_MS = 4000
 // 流式过程中实时应用高级参数（Processor 内部会做渐变平滑）
 watch(
     () => [
+        streamConfig.detrendWindow,
+        streamConfig.normWindow,
         streamConfig.amplitudeWindow,
         streamConfig.volume,
         streamConfig.freqEnergyProportion,
@@ -508,6 +511,8 @@ watch(
     () => {
         if (!streamProcessor) return
         streamProcessor.setOptions({
+            detrendWindow: streamConfig.detrendWindow,
+            normWindow: streamConfig.normWindow,
             amplitudeWindow: streamConfig.amplitudeWindow,
             volume: streamConfig.volume,
             freqEnergyProportion: streamConfig.freqEnergyProportion,
@@ -635,11 +640,7 @@ function syncListenersToStorage() {
 function syncStreamConfigToStorage() {
     if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return
     chrome.storage.local.set({
-        [STREAM_CONFIG_STORAGE_KEY]: {
-            ...streamConfig,
-            detrendWindow: config.detrendWindow,
-            normWindow: config.normWindow,
-        },
+        [STREAM_CONFIG_STORAGE_KEY]: { ...streamConfig },
     }, () => { void chrome.runtime.lastError })
 }
 
@@ -1228,10 +1229,74 @@ function clearRoi() {
 function onFileChange(e) {
     const file = e.target.files && e.target.files[0]
     if (!file) return
+
     resetAll(); phase.value = 'loading'
     videoTitle = file.name.replace(/\.[^/.]+$/, "") + '.funscript'
+
+    // 支持 .ts 文件使用 HLS.js 加载
+    const isTsFile = file.name.toLowerCase().endsWith('.ts') || file.type === 'video/mp2t'
+    if (isTsFile) {
+        addLog(`检测到 TS 文件，正在使用 HLS.js 加载...`)
+        // 1. 为 TS 文件生成本地 Blob URL
+        const videoUrl = URL.createObjectURL(file)
+        // 2. 动态构造一个极简的 m3u8 文本
+        const m3u8Content = `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:10
+#EXTINF:10.0,
+${videoUrl}
+#EXT-X-ENDLIST`;
+
+        // 3. 为 m3u8 文本创建 Blob URL
+        const m3u8Blob = new Blob([m3u8Content], { type: 'application/vnd.apple.mpegurl' });
+        const m3u8BlobUrl = URL.createObjectURL(m3u8Blob);
+
+        // HLS.js 初始化
+        if (Hls.isSupported()) {
+            // 如果之前有 hls 实例，先销毁，防止内存泄漏和冲突[reference:5]
+            if (hls) {
+                hls.destroy()
+                hls = null
+            }
+
+            hls = new Hls({
+                // 可以在这里配置 hls.js 参数，例如：
+                enableWorker: true, // 在 Web Worker 中运行，提升性能
+            })
+
+            hls.loadSource(m3u8BlobUrl)
+            hls.attachMedia(videoRef.value)
+
+            // 监听错误
+            hls.on(Hls.Events.ERROR, function (event, data) {
+                if (data.fatal) {
+                    switch (data.type) {
+                        case Hls.ErrorTypes.NETWORK_ERROR:
+                            addLog('HLS 网络错误，尝试恢复...', 'warn')
+                            hls.startLoad()
+                            break
+                        case Hls.ErrorTypes.MEDIA_ERROR:
+                            addLog('HLS 媒体错误，尝试恢复...', 'warn')
+                            hls.recoverMediaError()
+                            break
+                        default:
+                            addLog(`HLS 无法恢复的错误: ${data.type}`, 'warn')
+                            hls.destroy()
+                            break
+                    }
+                }
+            })
+            return
+        } else {
+            addLog('浏览器不支持 HLS.js，回退到原生加载')
+        }
+    }
+
+    // 普通视频文件
     currentUrl = URL.createObjectURL(file)
-    videoRef.value.src = currentUrl; videoRef.value.load()
+    currentUrl = URL.createObjectURL(file)
+    videoRef.value.src = currentUrl;
+    videoRef.value.load()
 }
 
 function onLoadedMetadata() {
@@ -1605,8 +1670,8 @@ async function startStreaming() {
     if (video.ended) video.currentTime = 0
 
     streamProcessor = new StreamingFunscriptProcessor({
-        detrendWindow: config.detrendWindow,
-        normWindow: config.normWindow,
+        detrendWindow: streamConfig.detrendWindow,
+        normWindow: streamConfig.normWindow,
         amplitudeWindow: streamConfig.amplitudeWindow,
         volume: streamConfig.volume,
         freqEnergyProportion: streamConfig.freqEnergyProportion,
@@ -2275,6 +2340,7 @@ input[type="range"]::-moz-range-thumb {
     color: #777;
     margin-top: 6px;
     line-height: 1.4;
+    white-space: pre-wrap;
 }
 
 .advanced-settings {

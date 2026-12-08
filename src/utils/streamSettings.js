@@ -1,8 +1,11 @@
 // 实时流式输出参数：扩展页面与源网页悬浮面板共用同一份定义
+// 注意：detrendWindow / normWindow 与分析参数设置同名但相互独立，这里属于流式自己的配置
 export const DEFAULT_STREAM_CONFIG = {
     pulseRateHz: 10,
     bufferSize: 3,
     interpolate: false,
+    detrendWindow: 1.5,
+    normWindow: 4,
     amplitudeWindow: 0.5,
     volume: 0.5,
     freqEnergyProportion: 0.5,
@@ -17,49 +20,88 @@ export const STREAM_START_KEYS = ['pulseRateHz', 'bufferSize', 'interpolate']
 // 可在流式过程中实时调整的参数（悬浮面板据此生成控件）
 export const STREAM_SLIDERS = [
     {
+        key: 'detrendWindow',
+        label: '去趋势窗口 (秒)',
+        min: 0.5,
+        max: 5,
+        step: 0.1,
+        digits: 1,
+        tip: '作用：过滤镜头平移/缓慢移动的背景漂移<br>' +
+            '小值（0.5-1s）：保留更多真实运动细节，适合手持抖动场景<br>' +
+            '大值（2-5s）：能更好消除背景移动，适合三脚架拍摄<br>' +
+            '推荐：1.5-3.0 秒',
+    },
+    {
+        key: 'normWindow',
+        label: '归一化窗口 (秒)',
+        min: 1,
+        max: 20,
+        step: 0.5,
+        digits: 1,
+        tip: '作用：决定"几乎无变化时是否归零"的灵敏度<br>' +
+            '小值（1-2s）：响应快，但微小波动容易被误认为运动<br>' +
+            '大值（10-20s）：微小波动完全被平滑掉，静帧时容易归零<br>' +
+            '推荐：3.0-8.0 秒（根据画面动态程度调整）',
+    },
+    {
         key: 'amplitudeWindow',
         label: '振幅窗口 (秒)',
         min: 0.1,
         max: 2,
         step: 0.05,
         digits: 2,
-        tip: '对应设备端 amplitudeWindow，越大越平滑。',
+        tip: '作用：RMS 能量计算的时间窗口，控制能量平滑程度<br>' +
+            '小值（0.1-0.3s）：对瞬间动作敏感，但可能有跳变和噪声<br>' +
+            '大值（0.8-2s）：能量曲线非常平滑稳定，适合慢速场景<br>' +
+            '推荐：0.5-1.5 秒',
     },
     {
         key: 'volume',
-        label: '音量',
+        label: '音量 (0-1)',
         min: 0,
         max: 1,
         step: 0.01,
         digits: 2,
-        tip: '对应 volume，越大整体强度越高、动态范围越小。',
+        tip: '作用：压缩整体动态范围，类似压缩器的阈值<br>' +
+            '小值（0.3-0.5）：弱信号也能听到，强信号不会爆，适合长时间视频<br>' +
+            '大值（0.7-1.0）：对比度更强，瞬间爆发更明显，但容易有爆音<br>' +
+            '推荐：0.3-0.6',
     },
     {
         key: 'freqEnergyProportion',
-        label: '频率能量占比',
+        label: '频率能量占比 (0-1)',
         min: 0,
         max: 1,
         step: 0.01,
         digits: 2,
-        tip: '对应 freqEnergyProportion，决定频率更多来自位置还是能量。',
+        tip: '作用：决定频率更多来自位置变化还是原始速度<br>' +
+            '小值（0-0.3）：频率更稳定，但缺少爆发感和细节<br>' +
+            '大值（0.7-1.0）：瞬间速度对频率影响更大，响应更快<br>' +
+            '推荐：0.4-0.6',
     },
     {
         key: 'directionalFreqShift',
-        label: '方向频移',
+        label: '方向频移 (0-1)',
         min: 0,
         max: 1,
         step: 0.01,
         digits: 2,
-        tip: '对应 directionalFreqShift，上下行程的频差。',
+        tip: '作用：上下行程的频率差异强度（类似多普勒效应）<br>' +
+            '小值（0-0.3）：上/下行音调几乎一致，适合平稳场景<br>' +
+            '大值（0.7-1.0）：上行和下行频率区分明显，增加层次感<br>' +
+            '推荐：0.25-0.5',
     },
     {
         key: 'positionalEffectStrength',
-        label: '位置效应强度',
+        label: '位置效应 (0-1)',
         min: 0,
         max: 1,
         step: 0.01,
         digits: 2,
-        tip: '对应 positionalEffectStrength，低位置偏 A、高位置偏 B 的程度。',
+        tip: '作用：控制 A/B 通道的左右分离程度<br>' +
+            '关闭（0）：A 和 B 通道完全相同，适合单声道设备<br>' +
+            '开启（0.5-1）：低频集中在 B 通道，高频在 A 通道，增强立体声效果<br>' +
+            '推荐：0-0.5（根据设备声道数调整）',
     },
 ]
 
