@@ -70,9 +70,14 @@ if (topDomain === 'xhamster.com' && pathname.match(/\/videos\/\w+/)) {
 if (topDomain === 'x.com' && pathname.match(/\/\w+\/status\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('xcom.js'), 'body') || injected;
 }
-// redtube.com的不好使 暂时注释掉
 if (topDomain === 'redtube.com' && pathname.match(/\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('redt.js'), 'body') || injected;
+}
+if (topDomain === 'hanime1.me' && pathname.match(/\/watch\?v=\w+/)) {
+    injected = injectScript(chrome.runtime.getURL('hanime.js'), 'body') || injected;
+}
+if (topDomain === 'crazyshit.com' && pathname.match(/\/cnt\/medias\/\w+/)) {
+    injected = injectScript(chrome.runtime.getURL('crst.js'), 'body') || injected;
 }
 
 if (injected) {
@@ -500,15 +505,13 @@ async function initSourcePageStreaming(page) {
         if (!matchListenerUrl(item.url, pageUrl)) continue;
         if (boundSelectors.has(item.videoSelector)) continue;
         // 如果不是流式页面，就走插件解析
-        if (!item.streamWithSourcePage) {
-            // 如果找到了匹配项就发消息
-            updateActionBadge(page, item.id);
-        } else {
+        if (item.streamWithSourcePage) {
             // 如果是流式页面，就绑定视频元素
             boundSelectors.add(item.videoSelector);
             bindSourcePageStreaming(item.videoSelector, streamConfig);
         }
-
+        // 如果找到了匹配项就发消息
+        updateActionBadge(page, item.id);
     }
 }
 

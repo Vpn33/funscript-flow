@@ -615,11 +615,64 @@ function loadListenerConfig() {
             if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
         } else {
             let defaultListeners = [
-                { "id": "1796622742407", "streamWithSourcePage": true, "titleSelector": ".title-container h1", "url": "pornhub.com/view_video.php", "videoSelector": "video.mgp_videoElement" },
+                {
+                    "id": "1796622742407",
+                    "streamWithSourcePage": true,
+                    "titleSelector": ".title-container h1",
+                    "url": "pornhub.com/view_video.php",
+                    "videoSelector": "video.mgp_videoElement"
+                },
+                {
+                    "id": "1796626177500",
+                    "streamWithSourcePage": true,
+                    "titleSelector": "[data-role=\"video-title\"] h1",
+                    "url": "xhamster.com/videos/\\w+",
+                    "videoSelector": "video#xplayer__video"
+                },
                 { "id": "1796626177500", "streamWithSourcePage": true, "titleSelector": "[data-role=\"video-title\"] h1", "url": "xhamster.com/videos/\\w+", "videoSelector": "video#xplayer__video" },
+                {
+                    "id": "1796627918957",
+                    "streamWithSourcePage": true,
+                    "titleSelector": ".page-title",
+                    "url": "xvideos.com/video.\\w+/\\w+",
+                    "videoSelector": "#html5video video"
+                },
                 { "id": "1796627918957", "streamWithSourcePage": true, "titleSelector": ".page-title", "url": "xvideos.com/video.\\w+/\\w+", "videoSelector": "#html5video video" },
-                { "id": "1796628083080", "streamWithSourcePage": false, "titleSelector": ".title_video", "url": "rule34video.com/video/\\d+/\\w+", "videoSelector": ".fp-player video" },
-                { "id": "1796636098442", "streamWithSourcePage": false, "titleSelector": "h1", "url": "spankbang.com/\\w+/video/\\w+", "videoSelector": "video#main_video_player_html5_api" }
+                {
+                    "id": "1796628083080",
+                    "streamWithSourcePage": false,
+                    "titleSelector": ".title_video",
+                    "url": "rule34video.com/video/\\d+/\\w+",
+                    "videoSelector": ".fp-player video"
+                },
+                {
+                    "id": "1796636098442",
+                    "streamWithSourcePage": false,
+                    "titleSelector": "h1",
+                    "url": "spankbang.com/\\w+/video/\\w+",
+                    "videoSelector": "video#main_video_player_html5_api"
+                },
+                {
+                    "id": "1796780857118",
+                    "streamWithSourcePage": true,
+                    "titleSelector": ".shareBtn-title",
+                    "url": "hanime1.me/watch\\?v=\\w+",
+                    "videoSelector": "video"
+                },
+                {
+                    "id": "1796786859319",
+                    "streamWithSourcePage": true,
+                    "titleSelector": "h1",
+                    "url": "crazyshit.com/cnt/medias/\\w+",
+                    "videoSelector": "video"
+                },
+                {
+                    "id": "1796798795544",
+                    "streamWithSourcePage": true,
+                    "titleSelector": "h1",
+                    "url": "av01.media/cn/video/\\d+/\\w+",
+                    "videoSelector": "video"
+                }
             ];
             listeners.value = defaultListeners
             if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
@@ -745,7 +798,35 @@ async function checkCurrentPage() {
 
 async function loadNetworkVideo(tabId, listenerItem, isManual = true) {
     if (!tabId) {
-        tabId = currentInjectPage.info.tabId;
+        if (currentInjectPage) {
+            tabId = currentInjectPage.info.tabId;
+        } else {
+            // 使用纯 Promise 风格，去掉 callback
+            const topDomain = listenerItem.url.split('/')[0];
+
+            try {
+                // 1. 直接 await 获取查询结果
+                const tabs = await chrome.tabs.query({ url: `*://*.${topDomain}/*` });
+
+                // 2. 在外部进行过滤
+                const matchedTabs = tabs.filter((tab) => matchListenerUrl(listenerItem.url, tab.url));
+
+                // 3. 判断并赋值
+                if (matchedTabs.length > 0) {
+                    tabId = matchedTabs[0].id;
+                    let matches = [];
+                    matches.push(listenerItem.id)
+                    matchedListenerIds.value = matches
+                } else {
+                    console.warn(`未找到匹配的标签页，规则 "${listenerItem.url}" 不匹配任何页面。`);
+                    tabId = null; // 或者你希望的默认值
+                }
+            } catch (error) {
+                console.error("查询标签页失败:", error);
+                tabId = null;
+            }
+        }
+
     }
     const isMatched = matchedListenerIds.value.includes(listenerItem.id)
     if (!isMatched && isManual) {
