@@ -448,10 +448,20 @@ export function createStreamPanel({
     shadow.querySelector('[data-act="min"]').addEventListener('click', toggleCollapse)
     shadow.querySelector('[data-act="close"]').addEventListener('click', destroy)
 
-    // ===== 开始 / 停止切换 =====
+    // ===== 开始 / 停止切换（带图标状态） =====
     const toggleBtn = shadow.querySelector('.toggle-btn')
     if (onToggle && toggleBtn) {
-        toggleBtn.addEventListener('click', onToggle)
+        let isRunning = false
+        const updateIcon = () => {
+            toggleBtn.textContent = isRunning ? '⏸' : '▶'
+        }
+        
+        // 点击按钮切换状态并更新图标
+        toggleBtn.addEventListener('click', async () => {
+            await onToggle()
+            isRunning = !isRunning
+            updateIcon()
+        })
     }
 
     // ===== 重试光流 =====

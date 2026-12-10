@@ -509,7 +509,8 @@ function bindSourcePageStreaming(selector, streamConfig, modesState) {
                 persistStreamConfig(streamConfig);
             },
             onToggle: async () => {
-                if (!streamer || !streamer.running) {
+                if (!streamer) return;  // 如果还没有创建 streamer，不执行任何操作
+                if (!streamer.running) {
                     await streamer.start();
                 } else {
                     await streamer.stop('面板切换停止');
