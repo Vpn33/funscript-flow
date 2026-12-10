@@ -17,6 +17,70 @@ export const DEFAULT_STREAM_CONFIG = {
 // 修改后需要重建流式连接才生效的参数
 export const STREAM_START_KEYS = ['pulseRateHz', 'bufferSize', 'interpolate']
 
+// 流式配置的持久化键（扩展页面与源网页共用）
+export const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1'
+// 自定义模式列表（内置模式不写入存储）
+export const STREAM_MODES_STORAGE_KEY = 'funscript_stream_modes_v1'
+// 当前选中的模式 id
+export const STREAM_ACTIVE_MODE_STORAGE_KEY = 'funscript_stream_active_mode_v1'
+
+// 流式配置包含的全部参数键
+export const STREAM_CONFIG_KEYS = Object.keys(DEFAULT_STREAM_CONFIG)
+
+// 内置模式：不可覆盖、不可删除
+export const BUILTIN_STREAM_MODES = [
+    {
+        id: 'builtin-balanced',
+        name: '平衡（内置）',
+        config: { ...DEFAULT_STREAM_CONFIG },
+    },
+    {
+        id: 'builtin-steady',
+        name: '静帧稳定（内置）',
+        config: {
+            ...DEFAULT_STREAM_CONFIG,
+            detrendWindow: 2.5,
+            normWindow: 12,
+            amplitudeWindow: 1.5,
+            volume: 0.35,
+            positionalEffectStrength: 0,
+        },
+    },
+    {
+        id: 'builtin-reactive',
+        name: '灵敏响应（内置）',
+        config: {
+            ...DEFAULT_STREAM_CONFIG,
+            detrendWindow: 1,
+            normWindow: 2,
+            amplitudeWindow: 0.25,
+            volume: 0.7,
+            freqEnergyProportion: 0.6,
+            directionalFreqShift: 0.4,
+            positionalEffectStrength: 0.6,
+        },
+    },
+]
+
+// 将存储中的自定义模式与内置模式合并成完整列表
+export function mergeStreamModes(saved) {
+    const builtin = BUILTIN_STREAM_MODES.map((mode) => ({
+        id: mode.id,
+        name: mode.name,
+        builtin: true,
+        config: { ...mode.config },
+    }))
+    const custom = (Array.isArray(saved) ? saved : [])
+        .filter((mode) => mode && typeof mode.id === 'string' && !mode.builtin)
+        .map((mode) => ({
+            id: mode.id,
+            name: mode.name || '未命名模式',
+            builtin: false,
+            config: { ...DEFAULT_STREAM_CONFIG, ...(mode.config || {}) },
+        }))
+    return [...builtin, ...custom]
+}
+
 // 可在流式过程中实时调整的参数（悬浮面板据此生成控件）
 export const STREAM_SLIDERS = [
     {

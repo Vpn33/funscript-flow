@@ -24,8 +24,28 @@ function clampNumber(value, min, max) {
  * @param {(next: object) => void} options.onReset 点击重置默认
  * @param {() => void|Promise<void>} options.onToggle 开始/停止切换（可选）
  * @param {() => void|Promise<void>} options.onRetryFlow 重试光流采集（可选）
+ * @param {Array<{id:string,name:string,builtin:boolean}>} options.modes 模式列表（可选）
+ * @param {string} options.activeModeId 当前模式 id（可选）
+ * @param {(id: string) => void} options.onModeSelect 切换模式（可选）
+ * @param {() => void} options.onModeSave 覆盖保存当前模式（可选）
+ * @param {(name: string) => void} options.onModeSaveAs 另存为新模式（可选）
+ * @param {() => void} options.onModeDelete 删除当前模式（可选）
  */
-export function createStreamPanel({ config, getStatus, onLiveChange, onStartChange, onReset, onToggle, onRetryFlow }) {
+export function createStreamPanel({
+    config,
+    getStatus,
+    onLiveChange,
+    onStartChange,
+    onReset,
+    onToggle,
+    onRetryFlow,
+    modes = [],
+    activeModeId = '',
+    onModeSelect,
+    onModeSave,
+    onModeSaveAs,
+    onModeDelete,
+}) {
     const existing = document.getElementById(HOST_ID)
     if (existing) existing.remove()
 
@@ -123,6 +143,43 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
             }
             .check { display: flex; align-items: center; gap: 6px; color: #ccc; cursor: pointer; }
             .check input { margin: 0; }
+            .mode-bar {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding-bottom: 8px;
+                border-bottom: 1px solid #2c2c2c;
+            }
+            .mode-select {
+                all: initial;
+                box-sizing: border-box;
+                flex: 1 1 auto;
+                min-width: 0;
+                padding: 4px 6px;
+                background: #111;
+                color: #e0e0e0;
+                border: 1px solid #3a3a3a;
+                border-radius: 4px;
+                font-family: inherit;
+                font-size: 12px;
+                cursor: pointer;
+            }
+            .mode-select option { background: #111; color: #e0e0e0; }
+            .mode-btn {
+                all: initial;
+                cursor: pointer;
+                padding: 4px 8px;
+                background: #333;
+                color: #ddd;
+                border: 1px solid #444;
+                border-radius: 4px;
+                font-family: inherit;
+                font-size: 12px;
+                white-space: nowrap;
+            }
+            .mode-btn:hover { background: #444; }
+            .mode-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+            .mode-btn:disabled:hover { background: #333; }
             .footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #333; padding-top: 8px; }
             .reset {
                 all: initial;
@@ -150,6 +207,12 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
                 <button class="icon-btn" data-act="close" title="关闭">×</button>
             </div>
             <div class="body">
+                <div class="mode-bar">
+                    <select class="mode-select" title="选择参数模式"></select>
+                    <button class="mode-btn" data-act="mode-save" title="用当前参数覆盖保存到所选模式">保存</button>
+                    <button class="mode-btn" data-act="mode-saveas" title="将当前参数另存为新模式">另存为</button>
+                    <button class="mode-btn" data-act="mode-delete" title="删除所选模式">删除</button>
+                </div>
                 <div class="row">
                     <label>脉冲速率 (Hz):</label>
                     <input type="number" min="1" max="60" step="1" value="${config.pulseRateHz}" data-start="pulseRateHz" />
@@ -163,8 +226,8 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
                 ${sliderHtml}
                 <label class="check"><input type="checkbox" data-live="${STREAM_FLIP.key}" ${config[STREAM_FLIP.key] ? 'checked' : ''} /> ${STREAM_FLIP.label}</label>
                 <div class="footer">
-                    <button class="reset">重置默认</button>
-                    <span class="hint">临时调整，不保存</span>
+                    <button class="reset" title="恢复为当前模式保存的参数值">重置为模式默认</button>
+                    <span class="hint">参数自动保存</span>
                 </div>
             </div>
         </div>
@@ -259,9 +322,10 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
         })
     })
 
-    // ===== 重置默认 =====
+    // ===== 重置为当前模式的默认值 =====
     const resetPanel = () => {
-        const next = { ...DEFAULT_STREAM_CONFIG }
+        const mode = currentMode()
+        const next = { ...((mode && mode.config) || DEFAULT_STREAM_CONFIG) }
         shadow.querySelectorAll('[data-start]').forEach((input) => {
             const key = input.dataset.start
             if (input.type === 'checkbox') input.checked = Boolean(next[key])
@@ -278,6 +342,91 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
         onReset(next)
     }
     shadow.querySelector('.reset').addEventListener('click', resetPanel)
+
+    // ===== 模式选择 / 保存 / 另存为 / 删除 =====
+    const modeSelect = shadow.querySelector('.mode-select')
+    const modeSaveBtn = shadow.querySelector('[data-act="mode-save"]')
+    const modeSaveAsBtn = shadow.querySelector('[data-act="mode-saveas"]')
+    const modeDeleteBtn = shadow.querySelector('[data-act="mode-delete"]')
+
+    let modeList = Array.isArray(modes) ? modes : []
+    let currentModeId = activeModeId || (modeList[0] ? modeList[0].id : '')
+
+    const escapeHtml = (text) => String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+
+    const currentMode = () => modeList.find((mode) => mode.id === currentModeId) || null
+
+    const refreshModeUI = () => {
+        modeSelect.innerHTML = modeList
+            .map((mode) => `<option value="${escapeHtml(mode.id)}">${escapeHtml(mode.name)}</option>`)
+            .join('')
+        modeSelect.value = currentModeId
+        const mode = currentMode()
+        // 内置模式不允许覆盖/删除
+        const readOnly = !mode || mode.builtin
+        modeSaveBtn.disabled = readOnly
+        modeDeleteBtn.disabled = readOnly
+    }
+
+    modeSelect.addEventListener('change', () => {
+        currentModeId = modeSelect.value
+        refreshModeUI()
+        if (onModeSelect) onModeSelect(currentModeId)
+    })
+    modeSaveBtn.addEventListener('click', () => {
+        if (onModeSave) onModeSave()
+    })
+    modeSaveAsBtn.addEventListener('click', () => {
+        if (!onModeSaveAs) return
+        const customCount = modeList.filter((mode) => !mode.builtin).length
+        const name = window.prompt('请输入新模式名称', `模式 ${customCount + 1}`)
+        if (!name || !name.trim()) return
+        onModeSaveAs(name.trim())
+    })
+    modeDeleteBtn.addEventListener('click', () => {
+        const mode = currentMode()
+        if (!mode || mode.builtin) return
+        if (!window.confirm(`确定删除模式「${mode.name}」？`)) return
+        if (onModeDelete) onModeDelete()
+    })
+
+    // 外部更新参数（存储同步 / 切换模式），直接改控件值，不触发回调
+    const setConfig = (next = {}) => {
+        shadow.querySelectorAll('[data-start]').forEach((input) => {
+            const key = input.dataset.start
+            if (next[key] === undefined) return
+            if (input.type === 'checkbox') input.checked = Boolean(next[key])
+            else input.value = String(next[key])
+        })
+        STREAM_SLIDERS.forEach((slider) => {
+            if (next[slider.key] === undefined) return
+            const input = shadow.querySelector(`[data-live="${slider.key}"]`)
+            const valueEl = shadow.querySelector(`[data-value="${slider.key}"]`)
+            if (input) input.value = String(next[slider.key])
+            if (valueEl) valueEl.textContent = formatValue(next[slider.key], slider.digits)
+        })
+        const flipInput = shadow.querySelector(`[data-live="${STREAM_FLIP.key}"]`)
+        if (flipInput && next[STREAM_FLIP.key] !== undefined) {
+            flipInput.checked = Boolean(next[STREAM_FLIP.key])
+        }
+    }
+
+    // 外部更新模式列表 / 当前模式
+    const setModes = (list = [], nextActiveId = '') => {
+        modeList = Array.isArray(list) ? list : []
+        if (nextActiveId && modeList.some((mode) => mode.id === nextActiveId)) {
+            currentModeId = nextActiveId
+        } else if (!modeList.some((mode) => mode.id === currentModeId)) {
+            currentModeId = modeList[0] ? modeList[0].id : ''
+        }
+        refreshModeUI()
+    }
+
+    refreshModeUI()
 
     // ===== 拖动清理（用于 destroy）=====
     const destroy = () => {
@@ -309,8 +458,7 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
     const retryBtn = shadow.querySelector('.retry-btn')
     if (onRetryFlow && retryBtn) {
         retryBtn.addEventListener('click', onRetryFlow)
-        // 面板收起时隐藏按钮，展开时显示
-        toggleCollapse()
+        // 收起时由 .panel.collapsed 样式隐藏该按钮
     }
 
     const statusTimer = setInterval(() => {
@@ -320,5 +468,5 @@ export function createStreamPanel({ config, getStatus, onLiveChange, onStartChan
     }, 1000)
 
     document.documentElement.appendChild(host)
-    return { destroy }
+    return { destroy, setConfig, setModes }
 }

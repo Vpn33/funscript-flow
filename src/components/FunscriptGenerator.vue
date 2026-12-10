@@ -129,7 +129,22 @@
                 <div class="card">
                     <div class="card-header">
                         <span>🌊 实时流式输出</span>
-                        <button class="btn btn-small" @click="resetStreamConfig">重置默认</button>
+                        <button class="btn btn-small" @click="resetStreamConfig"
+                            title="恢复为当前模式保存的参数值">重置为模式默认</button>
+                    </div>
+
+                    <div class="mode-bar">
+                        <select class="mode-select" v-model="activeStreamModeId" @change="onStreamModeChange"
+                            title="选择参数模式">
+                            <option v-for="mode in streamModes" :key="mode.id" :value="mode.id">{{ mode.name }}
+                            </option>
+                        </select>
+                        <button class="btn btn-small" :disabled="isActiveModeBuiltin" @click="saveStreamMode"
+                            title="用当前参数覆盖保存到所选模式">保存</button>
+                        <button class="btn btn-small" @click="saveStreamModeAs"
+                            title="将当前参数另存为新模式">另存为</button>
+                        <button class="btn btn-small" :disabled="isActiveModeBuiltin" @click="deleteStreamMode"
+                            title="删除所选模式">删除</button>
                     </div>
 
                     <div class="setting-group">
@@ -429,7 +444,17 @@ import {
     buildFunscript,
 } from '../utils/funscript'
 import { StreamingFunscriptProcessor } from '../utils/streamPulse'
-import { DEFAULT_STREAM_CONFIG, STREAM_SLIDERS, STREAM_FLIP } from '../utils/streamSettings'
+import {
+    DEFAULT_STREAM_CONFIG,
+    STREAM_SLIDERS,
+    STREAM_FLIP,
+    STREAM_START_KEYS,
+    STREAM_CONFIG_STORAGE_KEY,
+    STREAM_MODES_STORAGE_KEY,
+    STREAM_ACTIVE_MODE_STORAGE_KEY,
+    BUILTIN_STREAM_MODES,
+    mergeStreamModes,
+} from '../utils/streamSettings'
 import { matchListenerUrl } from '../utils/urlMatch'
 import { FunConverter, FunMapper } from 'funscript-utils'
 
@@ -455,7 +480,6 @@ watch(() => config, (newConfig) => {
 }, { deep: true })
 
 // 实时流式输出配置
-const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1'
 const getInitialStreamConfig = () => {
     const baseConfig = { ...DEFAULT_STREAM_CONFIG, showAdvanced: false }
     try {
@@ -470,9 +494,121 @@ watch(() => streamConfig, (newConfig) => {
     syncStreamConfigToStorage()
 }, { deep: true })
 
+// 流式参数模式
+const getInitialStreamModes = () => {
+    try {
+        const saved = localStorage.getItem(STREAM_MODES_STORAGE_KEY)
+        if (saved) return mergeStreamModes(JSON.parse(saved))
+    } catch (e) { }
+    return mergeStreamModes([])
+}
+const streamModes = ref(getInitialStreamModes())
+const activeStreamModeId = ref(
+    localStorage.getItem(STREAM_ACTIVE_MODE_STORAGE_KEY) || BUILTIN_STREAM_MODES[0].id
+)
+const isActiveModeBuiltin = computed(() => {
+    const mode = streamModes.value.find((item) => item.id === activeStreamModeId.value)
+    return !mode || !!mode.builtin
+})
+
+function snapshotStreamConfig() {
+    const snapshot = {}
+    for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) snapshot[key] = streamConfig[key]
+    return snapshot
+}
+
+function persistStreamModes() {
+    const custom = streamModes.value
+        .filter((mode) => !mode.builtin)
+        .map((mode) => ({ id: mode.id, name: mode.name, config: { ...mode.config } }))
+    try { localStorage.setItem(STREAM_MODES_STORAGE_KEY, JSON.stringify(custom)) } catch (e) { }
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ [STREAM_MODES_STORAGE_KEY]: custom }, () => { void chrome.runtime.lastError })
+    }
+}
+
+function persistActiveStreamMode() {
+    try { localStorage.setItem(STREAM_ACTIVE_MODE_STORAGE_KEY, activeStreamModeId.value) } catch (e) { }
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: activeStreamModeId.value }, () => {
+            void chrome.runtime.lastError
+        })
+    }
+}
+
+// 选择模式后把参数替换为模式中的值
+function onStreamModeChange() {
+    const mode = streamModes.value.find((item) => item.id === activeStreamModeId.value)
+    if (!mode) return
+    const startChanged = STREAM_START_KEYS.some((key) => streamConfig[key] !== mode.config[key])
+    for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) {
+        if (mode.config[key] !== undefined) streamConfig[key] = mode.config[key]
+    }
+    if (startChanged && isStreaming.value) {
+        addLog('模式中的脉冲速率/缓冲大小需要重启流式才能生效。', 'warn')
+    }
+    persistActiveStreamMode()
+    addLog(`已切换到模式「${mode.name}」`, 'good')
+}
+
+function saveStreamMode() {
+    const mode = streamModes.value.find((item) => item.id === activeStreamModeId.value)
+    if (!mode) return
+    if (mode.builtin) { addLog('内置模式不能覆盖保存。', 'warn'); return }
+    mode.config = snapshotStreamConfig()
+    persistStreamModes()
+    addLog(`模式「${mode.name}」已保存。`, 'good')
+}
+
+function saveStreamModeAs() {
+    const customCount = streamModes.value.filter((mode) => !mode.builtin).length
+    const name = (window.prompt('请输入新模式名称', `模式 ${customCount + 1}`) || '').trim()
+    if (!name) return
+    const id = 'custom_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+    streamModes.value.push({ id, name, builtin: false, config: snapshotStreamConfig() })
+    activeStreamModeId.value = id
+    persistStreamModes()
+    persistActiveStreamMode()
+    addLog(`已另存为新模式「${name}」`, 'good')
+}
+
+function deleteStreamMode() {
+    const mode = streamModes.value.find((item) => item.id === activeStreamModeId.value)
+    if (!mode) return
+    if (mode.builtin) { addLog('内置模式不能删除。', 'warn'); return }
+    if (!window.confirm(`确定删除模式「${mode.name}」？`)) return
+    streamModes.value = streamModes.value.filter((item) => item.id !== mode.id)
+    activeStreamModeId.value = BUILTIN_STREAM_MODES[0].id
+    persistStreamModes()
+    persistActiveStreamMode()
+    addLog(`模式「${mode.name}」已删除。`, 'good')
+}
+
+// 源网页悬浮面板修改参数时，同步回扩展页面
+function handleStreamStorageChange(changes, areaName) {
+    if (areaName !== 'local') return
+    if (changes[STREAM_MODES_STORAGE_KEY]) {
+        streamModes.value = mergeStreamModes(changes[STREAM_MODES_STORAGE_KEY].newValue)
+    }
+    if (changes[STREAM_ACTIVE_MODE_STORAGE_KEY]) {
+        const nextId = changes[STREAM_ACTIVE_MODE_STORAGE_KEY].newValue
+        if (nextId) activeStreamModeId.value = nextId
+    }
+    if (changes[STREAM_CONFIG_STORAGE_KEY]) {
+        const next = changes[STREAM_CONFIG_STORAGE_KEY].newValue || {}
+        for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) {
+            if (next[key] !== undefined && next[key] !== streamConfig[key]) streamConfig[key] = next[key]
+        }
+    }
+}
+
 function resetStreamConfig() {
-    Object.assign(streamConfig, DEFAULT_STREAM_CONFIG)
-    addLog('流式参数已重置为默认值。', 'good')
+    const mode = streamModes.value.find((item) => item.id === activeStreamModeId.value)
+    const next = mode ? mode.config : DEFAULT_STREAM_CONFIG
+    for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) {
+        if (next[key] !== undefined) streamConfig[key] = next[key]
+    }
+    addLog(`流式参数已重置为模式「${mode ? mode.name : '默认'}」的值。`, 'good')
 }
 
 function resetAnalysisConfig() {
@@ -1541,6 +1677,15 @@ onMounted(() => {
     loadLibrary(); loadListenerConfig(); fetchHowlConfig();
     // 首次打开时把现有配置同步给 content 脚本
     syncStreamConfigToStorage();
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        // 读取最新的模式列表与当前模式（可能由源网页悬浮面板写入）
+        chrome.storage.local.get([STREAM_MODES_STORAGE_KEY, STREAM_ACTIVE_MODE_STORAGE_KEY], (result) => {
+            if (chrome.runtime.lastError || !result) return
+            if (result[STREAM_MODES_STORAGE_KEY]) streamModes.value = mergeStreamModes(result[STREAM_MODES_STORAGE_KEY])
+            if (result[STREAM_ACTIVE_MODE_STORAGE_KEY]) activeStreamModeId.value = result[STREAM_ACTIVE_MODE_STORAGE_KEY]
+        })
+        chrome.storage.onChanged.addListener(handleStreamStorageChange)
+    }
     if (typeof chrome !== 'undefined' && chrome.runtime) {
         chrome.runtime.onMessage.addListener(handleRuntimeMessage)
         // 先注册监听，再读取缓存，处理“页面已打开但插件后打开”的场景
@@ -1554,6 +1699,7 @@ onBeforeUnmount(() => {
     cleanupFlow()
     if (currentUrl && currentUrl.startsWith('blob:')) URL.revokeObjectURL(currentUrl)
     if (typeof chrome !== 'undefined' && chrome.runtime) chrome.runtime.onMessage.removeListener(handleRuntimeMessage)
+    if (typeof chrome !== 'undefined' && chrome.storage) chrome.storage.onChanged.removeListener(handleStreamStorageChange)
 })
 
 // Howl 连接配置
@@ -2422,6 +2568,30 @@ input[type="range"]::-moz-range-thumb {
     margin-top: 6px;
     line-height: 1.4;
     white-space: pre-wrap;
+}
+
+.mode-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.mode-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 5px 8px;
+    background: #1a1a1a;
+    color: #e0e0e0;
+    border: 1px solid #3a3a3a;
+    border-radius: 4px;
+    font-size: 12px;
+    font-family: inherit;
+}
+
+.mode-select option {
+    background: #1a1a1a;
+    color: #e0e0e0;
 }
 
 .advanced-settings {

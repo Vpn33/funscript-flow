@@ -1,6 +1,17 @@
 import * as oflowPkg from 'oflow';
 import { StreamingFunscriptProcessor } from './utils/streamPulse';
-import { DEFAULT_STREAM_CONFIG, STREAM_SLIDERS, STREAM_FLIP, STREAM_START_KEYS } from './utils/streamSettings';
+import {
+    DEFAULT_STREAM_CONFIG,
+    STREAM_SLIDERS,
+    STREAM_FLIP,
+    STREAM_START_KEYS,
+    STREAM_CONFIG_STORAGE_KEY,
+    STREAM_MODES_STORAGE_KEY,
+    STREAM_ACTIVE_MODE_STORAGE_KEY,
+    BUILTIN_STREAM_MODES,
+    STREAM_CONFIG_KEYS,
+    mergeStreamModes,
+} from './utils/streamSettings';
 import { createStreamPanel } from './utils/streamPanel';
 import { matchListenerUrl } from './utils/urlMatch';
 
@@ -106,7 +117,6 @@ window.addEventListener('message', handleMessage);
 
 // ===================== 源网页流式同步 (streamWithSourcePage) =====================
 const LISTENER_STORAGE_KEY = 'funscript_listeners_list';
-const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1';
 const STREAM_IDLE_RESTART_MS = 4000;
 
 const VideoFlow =
@@ -118,6 +128,51 @@ const VideoFlow =
 const DEFAULT_SOURCE_STREAM_CONFIG = { ...DEFAULT_STREAM_CONFIG };
 
 const STREAM_LIVE_KEYS = [...STREAM_SLIDERS.map((slider) => slider.key), STREAM_FLIP.key];
+
+// 已绑定的视频实例（用于把 chrome.storage 的变化同步到面板与合成器）
+const streamBindings = [];
+let persistConfigTimer = null;
+
+function snapshotStreamConfig(config) {
+    const snapshot = {};
+    for (const key of STREAM_CONFIG_KEYS) snapshot[key] = config[key];
+    return snapshot;
+}
+
+// 面板调整参数后写回存储（防抖），与扩展页面双向同步
+function persistStreamConfig(config) {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+    clearTimeout(persistConfigTimer);
+    persistConfigTimer = setTimeout(() => {
+        try {
+            chrome.storage.local.set({ [STREAM_CONFIG_STORAGE_KEY]: snapshotStreamConfig(config) }, () => {
+                void chrome.runtime.lastError;
+            });
+        } catch (_) { }
+    }, 300);
+}
+
+// 只持久化自定义模式（内置模式不落盘）
+function saveCustomStreamModes(modesState) {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+    const custom = modesState.list
+        .filter((mode) => !mode.builtin)
+        .map((mode) => ({ id: mode.id, name: mode.name, config: snapshotStreamConfig(mode.config) }));
+    try {
+        chrome.storage.local.set({ [STREAM_MODES_STORAGE_KEY]: custom }, () => {
+            void chrome.runtime.lastError;
+        });
+    } catch (_) { }
+}
+
+function saveActiveStreamMode(modesState) {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+    try {
+        chrome.storage.local.set({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: modesState.activeId }, () => {
+            void chrome.runtime.lastError;
+        });
+    } catch (_) { }
+}
 
 function storageLocalGet(keys) {
     return new Promise((resolve) => {
@@ -385,7 +440,7 @@ class SourcePageStreamer {
 // 绑定视频事件：播放→开始流式，暂停/结束→停止流式，跳转→重建流式
 const boundSourceVideos = new WeakSet();
 
-function bindSourcePageStreaming(selector, streamConfig) {
+function bindSourcePageStreaming(selector, streamConfig, modesState) {
     let streamer = null;
     let boundVideo = null;
     let panel = null;
@@ -395,11 +450,41 @@ function bindSourcePageStreaming(selector, streamConfig) {
         return streamer;
     };
 
-    // 源网页上的临时参数面板（不写入缓存）
+    // 应用一组参数（切换模式 / 扩展页面同步共用）
+    const applyConfigValues = (next, reason) => {
+        if (!next) return;
+        const live = {};
+        let hasLive = false;
+        let startChanged = false;
+        let changed = false;
+        for (const key of STREAM_LIVE_KEYS) {
+            if (next[key] !== undefined && next[key] !== streamConfig[key]) {
+                live[key] = next[key];
+                hasLive = true;
+            }
+        }
+        for (const key of STREAM_START_KEYS) {
+            if (next[key] !== undefined && next[key] !== streamConfig[key]) startChanged = true;
+        }
+        for (const key of STREAM_CONFIG_KEYS) {
+            if (next[key] !== undefined && next[key] !== streamConfig[key]) {
+                streamConfig[key] = next[key];
+                changed = true;
+            }
+        }
+        if (!changed) return;
+        if (hasLive && streamer) streamer.setLiveOptions(live);
+        if (startChanged && streamer && streamer.running) streamer.restart(reason);
+        if (panel) panel.setConfig(streamConfig);
+    };
+
+    // 源网页参数面板：参数双向同步，并支持模式保存
     const ensurePanel = () => {
         if (panel) return;
         panel = createStreamPanel({
             config: streamConfig,
+            modes: modesState.list,
+            activeModeId: modesState.activeId,
             getStatus: () => {
                 if (streamer && streamer.running) return '流式运行中';
                 if (!boundVideo) return '等待视频';
@@ -408,6 +493,7 @@ function bindSourcePageStreaming(selector, streamConfig) {
             onLiveChange: (partial) => {
                 Object.assign(streamConfig, partial);
                 if (streamer) streamer.setLiveOptions(partial);
+                persistStreamConfig(streamConfig);
             },
             onStartChange: (partial) => {
                 const changed = Object.keys(partial).some(
@@ -415,10 +501,12 @@ function bindSourcePageStreaming(selector, streamConfig) {
                 );
                 Object.assign(streamConfig, partial);
                 if (changed && streamer && streamer.running) streamer.restart('参数调整');
+                persistStreamConfig(streamConfig);
             },
             onReset: (next) => {
                 Object.assign(streamConfig, next);
                 if (streamer) streamer.applyConfig();
+                persistStreamConfig(streamConfig);
             },
             onToggle: async () => {
                 if (!streamer || !streamer.running) {
@@ -433,8 +521,55 @@ function bindSourcePageStreaming(selector, streamConfig) {
                 await streamer.stop('手动重试光流');
                 await streamer.start();
             },
+            onModeSelect: (id) => {
+                const mode = modesState.list.find((item) => item.id === id);
+                if (!mode) return;
+                modesState.activeId = id;
+                saveActiveStreamMode(modesState);
+                applyConfigValues(mode.config, '切换模式');
+                persistStreamConfig(streamConfig);
+                if (panel) panel.setModes(modesState.list, modesState.activeId);
+            },
+            onModeSave: () => {
+                const mode = modesState.list.find((item) => item.id === modesState.activeId);
+                if (!mode || mode.builtin) return;
+                mode.config = snapshotStreamConfig(streamConfig);
+                saveCustomStreamModes(modesState);
+                if (panel) panel.setModes(modesState.list, modesState.activeId);
+            },
+            onModeSaveAs: (name) => {
+                const id = 'custom_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+                modesState.list.push({
+                    id,
+                    name,
+                    builtin: false,
+                    config: snapshotStreamConfig(streamConfig),
+                });
+                modesState.activeId = id;
+                saveCustomStreamModes(modesState);
+                saveActiveStreamMode(modesState);
+                if (panel) panel.setModes(modesState.list, modesState.activeId);
+            },
+            onModeDelete: () => {
+                const mode = modesState.list.find((item) => item.id === modesState.activeId);
+                if (!mode || mode.builtin) return;
+                modesState.list = modesState.list.filter((item) => item.id !== mode.id);
+                const fallback = modesState.list[0];
+                modesState.activeId = fallback ? fallback.id : '';
+                saveCustomStreamModes(modesState);
+                saveActiveStreamMode(modesState);
+                if (panel) panel.setModes(modesState.list, modesState.activeId);
+            },
         });
     };
+
+    // 供 chrome.storage 变更时同步
+    streamBindings.push({
+        applyRemoteConfig: (next) => applyConfigValues(next, '配置同步'),
+        refreshModes: () => {
+            if (panel) panel.setModes(modesState.list, modesState.activeId);
+        },
+    });
 
     const attach = (video) => {
         if (!video || video === boundVideo || boundSourceVideos.has(video)) return;
@@ -475,9 +610,11 @@ function bindSourcePageStreaming(selector, streamConfig) {
 async function initSourcePageStreaming(page) {
     if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
 
-    const [listenerStore, streamStore] = await Promise.all([
+    const [listenerStore, streamStore, modesStore, activeStore] = await Promise.all([
         storageLocalGet(LISTENER_STORAGE_KEY),
         storageLocalGet(STREAM_CONFIG_STORAGE_KEY),
+        storageLocalGet(STREAM_MODES_STORAGE_KEY),
+        storageLocalGet(STREAM_ACTIVE_MODE_STORAGE_KEY),
     ]);
 
     // 监听器是数组；兼容旧版单条规则对象，以及数组被序列化成 {0:..,1:..} 的情况
@@ -497,6 +634,32 @@ async function initSourcePageStreaming(page) {
     if (listeners.length === 0) return;
 
     const streamConfig = { ...DEFAULT_SOURCE_STREAM_CONFIG, ...(streamStore[STREAM_CONFIG_STORAGE_KEY] || {}) };
+    const modesState = {
+        list: mergeStreamModes(modesStore[STREAM_MODES_STORAGE_KEY]),
+        activeId: activeStore[STREAM_ACTIVE_MODE_STORAGE_KEY] || BUILTIN_STREAM_MODES[0].id,
+    };
+
+    // 监听扩展页面写入的配置 / 模式变化，实时同步到本页面
+    if (chrome.storage.onChanged && !initSourcePageStreaming.storageBound) {
+        initSourcePageStreaming.storageBound = true;
+        chrome.storage.onChanged.addListener((changes, areaName) => {
+            if (areaName !== 'local') return;
+            if (changes[STREAM_CONFIG_STORAGE_KEY]) {
+                const next = changes[STREAM_CONFIG_STORAGE_KEY].newValue;
+                for (const binding of streamBindings) binding.applyRemoteConfig(next);
+            }
+            if (changes[STREAM_MODES_STORAGE_KEY]) {
+                modesState.list = mergeStreamModes(changes[STREAM_MODES_STORAGE_KEY].newValue);
+                for (const binding of streamBindings) binding.refreshModes();
+            }
+            if (changes[STREAM_ACTIVE_MODE_STORAGE_KEY]) {
+                const nextId = changes[STREAM_ACTIVE_MODE_STORAGE_KEY].newValue;
+                if (nextId) modesState.activeId = nextId;
+                for (const binding of streamBindings) binding.refreshModes();
+            }
+        });
+    }
+
     const pageUrl = window.location.href;
     const boundSelectors = new Set();
 
@@ -508,7 +671,7 @@ async function initSourcePageStreaming(page) {
         if (item.streamWithSourcePage) {
             // 如果是流式页面，就绑定视频元素
             boundSelectors.add(item.videoSelector);
-            bindSourcePageStreaming(item.videoSelector, streamConfig);
+            bindSourcePageStreaming(item.videoSelector, streamConfig, modesState);
         }
         // 如果找到了匹配项就发消息
         updateActionBadge(page, item.id);
