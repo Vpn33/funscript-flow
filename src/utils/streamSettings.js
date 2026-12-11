@@ -12,6 +12,19 @@ export const DEFAULT_STREAM_CONFIG = {
     directionalFreqShift: 0.25,
     flipDirectionalFreqShift: false,
     positionalEffectStrength: 0.5,
+    // ===== 音频同步（默认关闭，关闭时不会影响任何原有逻辑） =====
+    audioSyncEnabled: false,
+    audioVolumeEnabled: true,
+    audioVolumeDepth: 0.5,
+    audioPowerEnabled: false,
+    audioPowerSplit: false,
+    audioPowerLowToB: false,
+    audioPowerFromZero: false,
+    audioPowerDepth: 0.5,
+    audioFreqEnabled: false,
+    audioFreqDepth: 0.25,
+    audioGain: 1,
+    audioSmoothing: 0.6,
 }
 
 // 修改后需要重建流式连接才生效的参数
@@ -170,3 +183,71 @@ export const STREAM_SLIDERS = [
 ]
 
 export const STREAM_FLIP = { key: 'flipDirectionalFreqShift', label: '翻转方向频移' }
+
+// ======================= 音频同步 =======================
+// 音频相关滑块（扩展页面与源网页悬浮面板共用）
+export const AUDIO_SYNC_SLIDERS = [
+    {
+        key: 'audioVolumeDepth',
+        label: '音量调制深度 (0-1)',
+        min: 0,
+        max: 1,
+        step: 0.01,
+        digits: 2,
+        tip: '音频振幅推动「音量」参数向上的幅度<br>' +
+            '0：不调制，1：安静时保持基础音量，最大声时接近满音量<br>' +
+            '推荐：0.4-0.7',
+    },
+    {
+        key: 'audioPowerDepth',
+        label: '电源调制深度 (0-1)',
+        min: 0,
+        max: 1,
+        step: 0.01,
+        digits: 2,
+        tip: '音频振幅映射到 Howl 电源强度的幅度，最终不会超过设备 status 返回的 power_a_limit / power_b_limit<br>' +
+            '推荐：0.4-0.8',
+    },
+    {
+        key: 'audioFreqDepth',
+        label: '频率调制深度 (0-1)',
+        min: 0,
+        max: 1,
+        step: 0.01,
+        digits: 2,
+        tip: '用音频频谱重心（20-2400Hz 对应波形 1-200Hz）推动脉冲频率 freqA/freqB 的偏移量<br>' +
+            '低频段偏慢、高频段偏快；安静时自动不生效<br>' +
+            '推荐：0.15-0.4',
+    },
+    {
+        key: 'audioGain',
+        label: '输入增益',
+        min: 0.5,
+        max: 4,
+        step: 0.1,
+        digits: 1,
+        tip: '音频能量进入调制前的放大倍数，声音偏小时可调大',
+    },
+    {
+        key: 'audioSmoothing',
+        label: '音频平滑 (0-0.95)',
+        min: 0,
+        max: 0.95,
+        step: 0.05,
+        digits: 2,
+        tip: '越大越平滑、跟随越慢；越小越灵敏、变化越突兀<br>' +
+            '推荐：0.5-0.75',
+    },
+]
+
+// 直接修改即生效的音频参数键（无需重建流式连接）
+export const AUDIO_SYNC_LIVE_KEYS = [
+    'audioSyncEnabled',
+    'audioVolumeEnabled',
+    'audioPowerEnabled',
+    'audioPowerSplit',
+    'audioPowerFromZero',
+    'audioFreqEnabled',
+    ...AUDIO_SYNC_SLIDERS.map((slider) => slider.key),
+    'audioPowerLowToB',
+]

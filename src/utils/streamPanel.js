@@ -1,5 +1,5 @@
 // 源网页悬浮参数面板（纯 JS + Shadow DOM，避免被网页样式/CSP 影响）
-import { DEFAULT_STREAM_CONFIG, STREAM_SLIDERS, STREAM_FLIP } from './streamSettings'
+import { DEFAULT_STREAM_CONFIG, STREAM_SLIDERS, STREAM_FLIP, AUDIO_SYNC_SLIDERS } from './streamSettings'
 
 const HOST_ID = 'funscript-flow-stream-panel'
 
@@ -65,6 +65,22 @@ export function createStreamPanel({
             <div class="tip">${slider.tip}</div>
         </div>
     `).join('')
+
+    const renderAudioSlider = (slider) => `
+        <div class="setting" data-key="${slider.key}">
+            <div class="setting-head">
+                <label>${slider.label}:</label>
+                <span class="value" data-value="${slider.key}">${formatValue(config[slider.key], slider.digits)}</span>
+            </div>
+            <input type="range" min="${slider.min}" max="${slider.max}" step="${slider.step}"
+                value="${config[slider.key]}" data-live="${slider.key}" />
+            <div class="tip">${slider.tip}</div>
+        </div>
+    `
+    const audioSlider = (key) => {
+        const slider = AUDIO_SYNC_SLIDERS.find((item) => item.key === key)
+        return slider ? renderAudioSlider(slider) : ''
+    }
 
     const PANEL_CSS = `
             .panel {
@@ -143,6 +159,16 @@ export function createStreamPanel({
             }
             .check { display: flex; align-items: center; gap: 6px; color: #ccc; cursor: pointer; }
             .check input { margin: 0; }
+            .audio-section {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                padding-top: 8px;
+                border-top: 1px solid #2c2c2c;
+            }
+            .audio-body { display: flex; flex-direction: column; gap: 8px; padding-left: 8px; }
+            .audio-sub { display: flex; flex-direction: column; gap: 4px; padding-left: 4px; }
+            .audio-sub .check { font-size: 11px; color: #aaa; }
             .mode-bar {
                 display: flex;
                 align-items: center;
@@ -223,8 +249,36 @@ export function createStreamPanel({
                 </div>
                 <label class="check"><input type="checkbox" data-start="interpolate" ${config.interpolate ? 'checked' : ''} /> 插值模式</label>
                 <div class="tip">以上三项修改后会在流式运行中自动重建连接生效。</div>
-                ${sliderHtml}
-                <label class="check"><input type="checkbox" data-live="${STREAM_FLIP.key}" ${config[STREAM_FLIP.key] ? 'checked' : ''} /> ${STREAM_FLIP.label}</label>
+                <div class="audio-section">
+                    <label class="check">
+                         🎞️ 光流同步
+                    </label>
+                    ${sliderHtml}
+                    <label class="check"><input type="checkbox" data-live="${STREAM_FLIP.key}" ${config[STREAM_FLIP.key] ? 'checked' : ''} /> ${STREAM_FLIP.label}</label>
+                </div>
+                
+                <div class="audio-section">
+                    <label class="check">
+                        <input type="checkbox" data-live="audioSyncEnabled" ${config.audioSyncEnabled ? 'checked' : ''} />
+                        🎵 音频同步
+                    </label>
+                    <div class="audio-body" style="${config.audioSyncEnabled ? '' : 'display:none'}">
+                        <label class="check"><input type="checkbox" data-live="audioVolumeEnabled" ${config.audioVolumeEnabled ? 'checked' : ''} /> 振幅 → 音量</label>
+                        ${audioSlider('audioVolumeDepth')}
+                        <label class="check"><input type="checkbox" data-live="audioPowerEnabled" ${config.audioPowerEnabled ? 'checked' : ''} /> 振幅 → 电源强度</label>
+                        <div class="audio-sub">
+                            <label class="check"><input type="checkbox" data-live="audioPowerSplit" ${config.audioPowerSplit ? 'checked' : ''} /> A/B 分频映射（低频→A，高频→B）</label>
+                            <label class="check"><input type="checkbox" data-live="audioPowerLowToB" ${config.audioPowerLowToB ? 'checked' : ''} /> 低频→B 通道（反向）</label>
+                            <label class="check"><input type="checkbox" data-live="audioPowerFromZero" ${config.audioPowerFromZero ? 'checked' : ''} /> 从 0 强度开始计算</label>
+                        </div>
+                        ${audioSlider('audioPowerDepth')}
+                        <label class="check"><input type="checkbox" data-live="audioFreqEnabled" ${config.audioFreqEnabled ? 'checked' : ''} /> 频谱 → 波形频率</label>
+                        ${audioSlider('audioFreqDepth')}
+                        ${audioSlider('audioGain')}
+                        ${audioSlider('audioSmoothing')}
+                        <div class="tip">声音无响应时请确认视频未静音；跨域视频需允许 CORS 才能分析音频。</div>
+                    </div>
+                </div>
                 <div class="footer">
                     <button class="reset" title="恢复为当前模式保存的参数值">重置为模式默认</button>
                     <span class="hint">参数自动保存</span>
@@ -248,6 +302,14 @@ export function createStreamPanel({
     const header = shadow.querySelector('.header')
     const body = shadow.querySelector('.body')
     const statusEl = shadow.querySelector('.status')
+
+    // 音频同步总开关控制参数区显示
+    const audioMasterInput = shadow.querySelector('[data-live="audioSyncEnabled"]')
+    const audioBody = shadow.querySelector('.audio-body')
+    const syncAudioVisibility = () => {
+        if (audioBody && audioMasterInput) audioBody.style.display = audioMasterInput.checked ? 'flex' : 'none'
+    }
+    if (audioMasterInput) audioMasterInput.addEventListener('change', syncAudioVisibility)
 
     // ===== 拖动（Pointer Events 同时兼容鼠标与触屏） =====
     let dragging = false
@@ -312,7 +374,7 @@ export function createStreamPanel({
             }
             const value = Number(input.value)
             const valueEl = shadow.querySelector(`[data-value="${key}"]`)
-            const slider = STREAM_SLIDERS.find((item) => item.key === key)
+            const slider = [...STREAM_SLIDERS, ...AUDIO_SYNC_SLIDERS].find((item) => item.key === key)
             if (valueEl && slider) valueEl.textContent = formatValue(value, slider.digits)
             onLiveChange({ [key]: value })
         })
@@ -323,6 +385,22 @@ export function createStreamPanel({
     })
 
     // ===== 重置为当前模式的默认值 =====
+    const applyLiveValues = (next = {}) => {
+        shadow.querySelectorAll('[data-live]').forEach((input) => {
+            const key = input.dataset.live
+            if (next[key] === undefined) return
+            if (input.type === 'checkbox') {
+                input.checked = Boolean(next[key])
+            } else {
+                input.value = String(next[key])
+                const valueEl = shadow.querySelector(`[data-value="${key}"]`)
+                const slider = [...STREAM_SLIDERS, ...AUDIO_SYNC_SLIDERS].find((item) => item.key === key)
+                if (valueEl && slider) valueEl.textContent = formatValue(next[key], slider.digits)
+            }
+        })
+        syncAudioVisibility()
+    }
+
     const resetPanel = () => {
         const mode = currentMode()
         const next = { ...((mode && mode.config) || DEFAULT_STREAM_CONFIG) }
@@ -331,14 +409,7 @@ export function createStreamPanel({
             if (input.type === 'checkbox') input.checked = Boolean(next[key])
             else input.value = String(next[key])
         })
-        STREAM_SLIDERS.forEach((slider) => {
-            const input = shadow.querySelector(`[data-live="${slider.key}"]`)
-            const valueEl = shadow.querySelector(`[data-value="${slider.key}"]`)
-            if (input) input.value = String(next[slider.key])
-            if (valueEl) valueEl.textContent = formatValue(next[slider.key], slider.digits)
-        })
-        const flipInput = shadow.querySelector(`[data-live="${STREAM_FLIP.key}"]`)
-        if (flipInput) flipInput.checked = Boolean(next[STREAM_FLIP.key])
+        applyLiveValues(next)
         onReset(next)
     }
     shadow.querySelector('.reset').addEventListener('click', resetPanel)
@@ -402,17 +473,7 @@ export function createStreamPanel({
             if (input.type === 'checkbox') input.checked = Boolean(next[key])
             else input.value = String(next[key])
         })
-        STREAM_SLIDERS.forEach((slider) => {
-            if (next[slider.key] === undefined) return
-            const input = shadow.querySelector(`[data-live="${slider.key}"]`)
-            const valueEl = shadow.querySelector(`[data-value="${slider.key}"]`)
-            if (input) input.value = String(next[slider.key])
-            if (valueEl) valueEl.textContent = formatValue(next[slider.key], slider.digits)
-        })
-        const flipInput = shadow.querySelector(`[data-live="${STREAM_FLIP.key}"]`)
-        if (flipInput && next[STREAM_FLIP.key] !== undefined) {
-            flipInput.checked = Boolean(next[STREAM_FLIP.key])
-        }
+        applyLiveValues(next)
     }
 
     // 外部更新模式列表 / 当前模式
@@ -455,7 +516,7 @@ export function createStreamPanel({
         const updateIcon = () => {
             toggleBtn.textContent = isRunning ? '⏸' : '▶'
         }
-        
+
         // 点击按钮切换状态并更新图标
         toggleBtn.addEventListener('click', async () => {
             await onToggle()

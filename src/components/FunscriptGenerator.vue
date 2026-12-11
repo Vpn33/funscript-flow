@@ -177,27 +177,143 @@
                         </div>
                     </div>
 
-                    <fieldset v-if="streamConfig.showAdvanced" class="advanced-settings">
-                        <div class="tip-text" style="margin-bottom: 12px;">
-                            💡 以下参数可在流式过程中实时调整，约 0.3 秒渐变平滑过渡。
+                    <div class="audio-sync">
+                        <div class="audio-sync-head">
+                            <label class="audio-toggle">
+                                🎞️ 光流同步
+                            </label>
                         </div>
-                        <div class="setting-item" v-for="slider in STREAM_SLIDERS" :key="slider.key">
-                            <div class="setting-row">
-                                <label>{{ slider.label }}:</label>
-                                <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                }}</span>
+                        <fieldset v-if="streamConfig.showAdvanced" class="advanced-settings">
+                            <div class="tip-text" style="margin-bottom: 12px;">
+                                💡 以下参数可在流式过程中实时调整，约 0.3 秒渐变平滑过渡。
                             </div>
-                            <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
-                                v-model.number="streamConfig[slider.key]" />
-                            <div class="tip-text" v-html="slider.tip"></div>
+                            <div class="setting-item" v-for="slider in STREAM_SLIDERS" :key="slider.key">
+                                <div class="setting-row">
+                                    <label>{{ slider.label }}:</label>
+                                    <span class="slider-value">{{
+                                        Number(streamConfig[slider.key]).toFixed(slider.digits)
+                                        }}</span>
+                                </div>
+                                <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
+                                    v-model.number="streamConfig[slider.key]" />
+                                <div class="tip-text" v-html="slider.tip"></div>
+                            </div>
+                            <div class="setting-item">
+                                <div class="setting-row">
+                                    <label><input type="checkbox" v-model="streamConfig[STREAM_FLIP.key]" />
+                                        {{ STREAM_FLIP.label }}</label>
+                                </div>
+                            </div>
+                        </fieldset>
+                    </div>
+
+                    <!-- 音频同步 -->
+                    <div class="audio-sync">
+                        <div class="audio-sync-head">
+                            <label class="audio-toggle">
+                                <input type="checkbox" v-model="streamConfig.audioSyncEnabled" />
+                                🎵 音频同步
+                            </label>
+                            <span class="audio-sync-status" v-if="streamConfig.audioSyncEnabled">
+                                {{ isStreaming ? (audioSyncStatus || '等待音频…') : '开始流式后生效' }}
+                            </span>
                         </div>
-                        <div class="setting-item">
-                            <div class="setting-row">
-                                <label><input type="checkbox" v-model="streamConfig[STREAM_FLIP.key]" />
-                                    {{ STREAM_FLIP.label }}</label>
+
+                        <div v-if="streamConfig.audioSyncEnabled" class="audio-sync-body">
+                            <!-- 振幅 → 音量 -->
+                            <div class="audio-param">
+                                <label>
+                                    <input type="checkbox" v-model="streamConfig.audioVolumeEnabled" />
+                                    振幅 → 音量
+                                </label>
+                                <template v-if="streamConfig.audioVolumeEnabled">
+                                    <div class="setting-row">
+                                        <span>调制深度</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioVolumeDepth).toFixed(2)
+                                            }}</span>
+                                    </div>
+                                    <input type="range" min="0" max="1" step="0.01"
+                                        v-model.number="streamConfig.audioVolumeDepth" />
+                                    <div class="tip-text">声音越大，实时音量参数越高；安静时回到当前音量。</div>
+                                </template>
+                            </div>
+
+                            <!-- 振幅 → 电源强度 -->
+                            <div class="audio-param">
+                                <label>
+                                    <input type="checkbox" v-model="streamConfig.audioPowerEnabled" />
+                                    振幅 → 电源强度
+                                </label>
+                                <template v-if="streamConfig.audioPowerEnabled">
+                                    <div class="audio-sub">
+                                        <label>
+                                            <input type="checkbox" v-model="streamConfig.audioPowerSplit" />
+                                            A/B 分频映射（低频→A，高频→B）
+                                        </label>
+                                        <label>
+                                            <input type="checkbox" v-model="streamConfig.audioPowerLowToB" />
+                                            低频→B 通道（反向）
+                                        </label>
+                                        <label>
+                                            <input type="checkbox" v-model="streamConfig.audioPowerFromZero" />
+                                            从 0 强度开始计算
+                                        </label>
+                                    </div>
+                                    <div class="setting-row">
+                                        <span>调制深度</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioPowerDepth).toFixed(2)
+                                            }}</span>
+                                    </div>
+                                    <input type="range" min="0" max="1" step="0.01"
+                                        v-model.number="streamConfig.audioPowerDepth" />
+                                    <div class="tip-text">
+                                        通过 /status 读取 power_a_limit / power_b_limit 作为上限，停止流式时恢复原强度。
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- 频谱 → 波形频率 -->
+                            <div class="audio-param">
+                                <label>
+                                    <input type="checkbox" v-model="streamConfig.audioFreqEnabled" />
+                                    频谱 → 波形频率
+                                </label>
+                                <template v-if="streamConfig.audioFreqEnabled">
+                                    <div class="setting-row">
+                                        <span>调制深度</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioFreqDepth).toFixed(2)
+                                            }}</span>
+                                    </div>
+                                    <input type="range" min="0" max="1" step="0.01"
+                                        v-model.number="streamConfig.audioFreqDepth" />
+                                    <div class="tip-text">
+                                        音频 20-2400Hz 的频谱重心对应波形频率的 1-200Hz：低频偏慢、高频偏快，安静时不影响。
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- 通用参数 -->
+                            <div class="audio-param">
+                                <div class="setting-row">
+                                    <span>输入增益</span>
+                                    <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1) }}</span>
+                                </div>
+                                <input type="range" min="0.5" max="4" step="0.1"
+                                    v-model.number="streamConfig.audioGain" />
+                                <div class="setting-row" style="margin-top: 8px;">
+                                    <span>音频平滑</span>
+                                    <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2)
+                                        }}</span>
+                                </div>
+                                <input type="range" min="0" max="0.95" step="0.05"
+                                    v-model.number="streamConfig.audioSmoothing" />
+                            </div>
+
+                            <div class="tip-text">
+                                💡 若音频无响应，请确认视频未被静音；跨域视频需要允许 CORS 才能分析音频。
                             </div>
                         </div>
-                    </fieldset>
+                    </div>
                 </div>
 
                 <!-- 网页监听器卡片 -->
@@ -443,6 +559,12 @@ import {
 } from '../utils/funscript'
 import { StreamingFunscriptProcessor } from '../utils/streamPulse'
 import {
+    AudioReactiveAnalyzer,
+    AudioPowerController,
+    computeAudioTargets,
+    computePowerRatios,
+} from '../utils/audioReactive'
+import {
     DEFAULT_STREAM_CONFIG,
     STREAM_SLIDERS,
     STREAM_FLIP,
@@ -656,6 +778,123 @@ watch(
         })
     }
 )
+
+// ================= 音频同步（实时流式） =================
+const audioSyncStatus = ref('')
+let audioAnalyzer = null
+let audioPrevMuted = null
+let audioPrevVolume = null
+let audioStatusAt = 0
+const audioPowerController = new AudioPowerController({
+    callApi: callHowlApiFromPage,
+    onLog: addLog,
+})
+
+function audioSyncActive() {
+    return !!streamConfig.audioSyncEnabled && isStreaming.value
+}
+
+async function enableAudioSync() {
+    if (!streamConfig.audioSyncEnabled) return
+    const video = videoRef.value
+    if (!video) return
+
+    if (!audioAnalyzer) {
+        try {
+            const analyzer = new AudioReactiveAnalyzer()
+            analyzer.attach(video, { connectSpeakers: false })
+            analyzer.setSmoothing(streamConfig.audioSmoothing)
+            audioAnalyzer = analyzer
+            addLog('音频同步已启用，开始分析视频音频。', 'good')
+        } catch (error) {
+            audioAnalyzer = null
+            addLog(`音频同步启用失败：${error.message || error}`, 'warn')
+            streamConfig.audioSyncEnabled = false
+            return
+        }
+    } else {
+        audioAnalyzer.start()
+        audioAnalyzer.setSmoothing(streamConfig.audioSmoothing)
+    }
+
+    // 静音状态下 Web Audio 读不到数据；分析图不连扬声器，取消静音不会出声
+    audioPrevMuted = video.muted
+    audioPrevVolume = video.volume
+    video.muted = false
+    video.volume = 1
+
+    if (streamConfig.audioPowerEnabled) {
+        await audioPowerController.prepare(streamConfig.audioPowerFromZero)
+    }
+}
+
+function disableAudioSync() {
+    if (streamProcessor) streamProcessor.setModulation({ volume: null, freqBias: 0 })
+    audioPowerController.restore()
+    if (audioAnalyzer) audioAnalyzer.stop()
+    const video = videoRef.value
+    if (video && audioPrevMuted !== null) {
+        try {
+            video.muted = audioPrevMuted
+            video.volume = audioPrevVolume
+        } catch (_) { }
+    }
+    audioPrevMuted = null
+    audioPrevVolume = null
+    audioSyncStatus.value = ''
+}
+
+function applyAudioModulation() {
+    if (!streamProcessor) return
+    if (!audioSyncActive() || !audioAnalyzer) {
+        streamProcessor.setModulation({ volume: null, freqBias: 0 })
+        return
+    }
+
+    const data = audioAnalyzer.read()
+    const targets = computeAudioTargets(data, streamConfig)
+    streamProcessor.setModulation({
+        volume: streamConfig.audioVolumeEnabled ? targets.volume : null,
+        freqBias: targets.freqBias,
+    })
+    if (streamConfig.audioPowerEnabled) {
+        audioPowerController.update(computePowerRatios(targets, streamConfig), streamConfig.audioPowerDepth)
+    }
+
+    const now = performance.now()
+    if (now - audioStatusAt < 300) return
+    audioStatusAt = now
+    audioSyncStatus.value =
+        `振幅 ${targets.amplitude.toFixed(2)} · 低 ${targets.low.toFixed(2)} · 高 ${targets.high.toFixed(2)}`
+}
+
+// 流式过程中切换音频开关 / 参数
+watch(() => streamConfig.audioSyncEnabled, (enabled) => {
+    if (!isStreaming.value) return
+    if (enabled) enableAudioSync()
+    else disableAudioSync()
+})
+
+watch(() => streamConfig.audioPowerEnabled, (enabled) => {
+    if (!streamConfig.audioSyncEnabled || !isStreaming.value) return
+    if (enabled) audioPowerController.prepare(streamConfig.audioPowerFromZero)
+    else audioPowerController.restore()
+})
+
+watch(() => streamConfig.audioPowerFromZero, (fromZero) => {
+    if (!streamConfig.audioSyncEnabled || !streamConfig.audioPowerEnabled) return
+    audioPowerController.setBase(fromZero)
+})
+
+watch(() => streamConfig.audioPowerLowToB, (enabled) => {
+    if (!streamConfig.audioSyncEnabled || !streamConfig.audioPowerEnabled || !isStreaming.value) return
+    // 切换映射模式时重新准备音频控制器
+    audioPowerController.prepare(streamConfig.audioPowerFromZero)
+})
+
+watch(() => streamConfig.audioSmoothing, (value) => {
+    if (audioAnalyzer) audioAnalyzer.setSmoothing(value)
+})
 
 const listeners = ref([])
 const isEditing = ref(false)
@@ -901,6 +1140,7 @@ function handleImport() {
 }
 
 async function checkCurrentPage() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
     chrome.runtime.sendMessage({ type: 'get-inject-listener' }, (response) => {
         if (chrome.runtime.lastError || !response || !response.success || !response.info) return;
         const injectListener = response.info;
@@ -1875,6 +2115,11 @@ async function startStreaming() {
     const bufferSize = Math.round(streamConfig.bufferSize)
     if (!(bufferSize >= 2 && bufferSize <= 40)) { addLog('缓冲大小需在 2~40 之间。', 'warn'); return }
 
+    // 在用户点击手势内初始化音频分析（AudioContext 需要手势解锁）
+    if (streamConfig.audioSyncEnabled) {
+        await enableAudioSync()
+    }
+
     isStartingStream.value = true
     try {
         addLog(`正在启动流式输出 (${pulseRate}Hz, buffer=${bufferSize})...`)
@@ -1886,6 +2131,8 @@ async function startStreaming() {
         })
     } catch (e) {
         addLog(`启动流式输出失败: ${e.message}`, 'warn')
+        // 启动失败时回滚音频同步（恢复视频静音与设备电源）
+        disableAudioSync()
         return
     } finally {
         isStartingStream.value = false
@@ -1938,6 +2185,9 @@ function streamTick() {
     if (streamBaseVideoTimeMs === null) return
     // 正在重建连接时暂停推送，避免打到已关闭的旧连接
     if (streamRestarting) return
+
+    // 音频同步：每帧更新音量 / 频率 / 电源调制
+    applyAudioModulation()
 
     const video = videoRef.value
     if (!video) return
@@ -2019,6 +2269,9 @@ function stopStreaming(reason = '手动停止') {
     streamingStatus.value = ''
     if (streamTimer) { clearInterval(streamTimer); streamTimer = null }
     cleanupFlow()
+
+    // 音频同步：恢复视频静音状态与设备原电源强度
+    disableAudioSync()
 
     streamProcessor = null
     streamBaseVideoTimeMs = null
@@ -2795,6 +3048,83 @@ input[type="range"]::-moz-range-thumb {
     background: #1a1a1a;
     margin-top: 8px;
     width: 100%;
+}
+
+/* ================= 音频同步 ================= */
+.audio-sync {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #2a2a2a;
+}
+
+.audio-sync-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.audio-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: #e0e0e0;
+    cursor: pointer;
+}
+
+.audio-sync-status {
+    font-size: 11px;
+    color: #4fc3f7;
+    font-variant-numeric: tabular-nums;
+}
+
+.audio-sync-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.audio-param {
+    background: #1a1a1a;
+    border: 1px solid #2f2f2f;
+    border-radius: 6px;
+    padding: 10px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.audio-param>label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #ddd;
+    cursor: pointer;
+    margin-bottom: 6px;
+}
+
+.audio-param .setting-row {
+    font-size: 12px;
+    color: #bbb;
+}
+
+.audio-sub {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-bottom: 8px;
+}
+
+.audio-sub label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #bbb;
+    cursor: pointer;
 }
 
 .setting-item {

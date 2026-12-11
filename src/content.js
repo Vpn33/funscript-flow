@@ -1,6 +1,12 @@
 import * as oflowPkg from 'oflow';
 import { StreamingFunscriptProcessor } from './utils/streamPulse';
 import {
+    AudioReactiveAnalyzer,
+    AudioPowerController,
+    computeAudioTargets,
+    computePowerRatios,
+} from './utils/audioReactive';
+import {
     DEFAULT_STREAM_CONFIG,
     STREAM_SLIDERS,
     STREAM_FLIP,
@@ -10,6 +16,7 @@ import {
     STREAM_ACTIVE_MODE_STORAGE_KEY,
     BUILTIN_STREAM_MODES,
     STREAM_CONFIG_KEYS,
+    AUDIO_SYNC_LIVE_KEYS,
     mergeStreamModes,
 } from './utils/streamSettings';
 import { createStreamPanel } from './utils/streamPanel';
@@ -127,7 +134,11 @@ const VideoFlow =
 // 流式参数默认值与分析参数相互独立，统一来自 streamSettings，页面保存的配置会覆盖它
 const DEFAULT_SOURCE_STREAM_CONFIG = { ...DEFAULT_STREAM_CONFIG };
 
-const STREAM_LIVE_KEYS = [...STREAM_SLIDERS.map((slider) => slider.key), STREAM_FLIP.key];
+const STREAM_LIVE_KEYS = [
+    ...STREAM_SLIDERS.map((slider) => slider.key),
+    STREAM_FLIP.key,
+    ...AUDIO_SYNC_LIVE_KEYS,
+];
 
 // 已绑定的视频实例（用于把 chrome.storage 的变化同步到面板与合成器）
 const streamBindings = [];
@@ -244,6 +255,19 @@ class SourcePageStreamer {
         this.lastRestartAt = 0;
         this.restarting = false;
         this.running = false;
+        // 音频同步
+        this.audio = null;
+        this.audioGestureHandler = null;
+        this.power = new AudioPowerController({
+            callApi: async (endpoint, data) => {
+                const result = await callHowlApi(endpoint, data);
+                if (!result || !result.success) throw new Error((result && result.error) || '请求失败');
+                return result.data;
+            },
+            onLog: (message, level) => (level === 'warn'
+                ? this.warn(message)
+                : console.log(`FunScript Flow: ${message}`)),
+        });
     }
 
     buildStartPayload() {
@@ -297,6 +321,8 @@ class SourcePageStreamer {
         this.lastErrorAt = 0;
         this.lastRestartAt = 0;
 
+        this.ensureAudio();
+
         if (!this.startFlow()) {
             this.stop('无法读取视频帧');
             return;
@@ -320,6 +346,21 @@ class SourcePageStreamer {
 
     // 悬浮面板实时参数：交给合成器做渐变平滑
     setLiveOptions(partial = {}) {
+        // 音频同步开关 / 参数变化
+        if ('audioSyncEnabled' in partial) {
+            if (partial.audioSyncEnabled && this.config.audioSyncEnabled) this.ensureAudio();
+            else if (!partial.audioSyncEnabled) this.disableAudio();
+        }
+        if ('audioSmoothing' in partial && this.audio) this.audio.setSmoothing(partial.audioSmoothing);
+        if ('audioPowerEnabled' in partial) {
+            if (partial.audioPowerEnabled && this.config.audioSyncEnabled) {
+                this.power.prepare(this.config.audioPowerFromZero);
+            } else {
+                this.power.restore();
+            }
+        }
+        if ('audioPowerFromZero' in partial) this.power.setBase(partial.audioPowerFromZero);
+
         if (!this.processor) return;
         const live = {};
         for (const key of STREAM_LIVE_KEYS) {
@@ -335,6 +376,74 @@ class SourcePageStreamer {
         for (const key of STREAM_LIVE_KEYS) live[key] = this.config[key];
         this.setLiveOptions(live);
         this.restart('参数重置');
+    }
+
+    // ===== 音频同步 =====
+    // 源网页里音频必须保持在声卡上可听；等待用户手势后再接入，避免 AudioContext 挂起导致视频没声音
+    ensureAudio() {
+        if (!this.config.audioSyncEnabled) return;
+        if (this.audio) {
+            this.audio.start();
+            this.audio.setSmoothing(this.config.audioSmoothing);
+            return;
+        }
+
+        const hasActivation = typeof navigator !== 'undefined' &&
+            navigator.userActivation && navigator.userActivation.hasBeenActive;
+        if (!hasActivation) {
+            if (!this.audioGestureHandler) {
+                this.audioGestureHandler = () => {
+                    window.removeEventListener('pointerdown', this.audioGestureHandler, true);
+                    window.removeEventListener('keydown', this.audioGestureHandler, true);
+                    this.audioGestureHandler = null;
+                    if (this.running) this.ensureAudio();
+                };
+                window.addEventListener('pointerdown', this.audioGestureHandler, true);
+                window.addEventListener('keydown', this.audioGestureHandler, true);
+            }
+            return;
+        }
+
+        try {
+            const analyzer = new AudioReactiveAnalyzer();
+            analyzer.attach(this.video, { connectSpeakers: true });
+            analyzer.setSmoothing(this.config.audioSmoothing);
+            this.audio = analyzer;
+            console.log('FunScript Flow: 音频同步已启用。');
+            if (this.config.audioPowerEnabled) this.power.prepare(this.config.audioPowerFromZero);
+        } catch (error) {
+            this.audio = null;
+            this.warn(`音频同步启用失败: ${error.message || error}`);
+        }
+    }
+
+    disableAudio() {
+        if (this.processor) this.processor.setModulation({ volume: null, freqBias: 0 });
+        this.power.restore();
+        if (this.audio) this.audio.stop();
+        if (this.audioGestureHandler) {
+            window.removeEventListener('pointerdown', this.audioGestureHandler, true);
+            window.removeEventListener('keydown', this.audioGestureHandler, true);
+            this.audioGestureHandler = null;
+        }
+    }
+
+    applyAudioModulation() {
+        if (!this.processor) return;
+        if (!this.config.audioSyncEnabled || !this.audio) {
+            this.processor.setModulation({ volume: null, freqBias: 0 });
+            return;
+        }
+
+        const data = this.audio.read();
+        const targets = computeAudioTargets(data, this.config);
+        this.processor.setModulation({
+            volume: this.config.audioVolumeEnabled ? targets.volume : null,
+            freqBias: targets.freqBias,
+        });
+        if (this.config.audioPowerEnabled) {
+            this.power.update(computePowerRatios(targets, this.config), this.config.audioPowerDepth);
+        }
     }
 
     onFlow(direction) {
@@ -356,6 +465,9 @@ class SourcePageStreamer {
         if (this.baseTimeMs === null) return;
         const video = this.video;
         if (!video) return;
+
+        // 音频同步：每帧更新音量 / 频率 / 电源调制
+        this.applyAudioModulation();
 
         const intervalMs = 1000 / Math.max(1, Math.round(this.config.pulseRateHz));
         const nowMs = video.currentTime * 1000;
@@ -419,6 +531,8 @@ class SourcePageStreamer {
             try { this.flow.stopCapture(); } catch (_) { }
             this.flow = null;
         }
+        // 音频同步：停止调制并恢复设备原电源强度（分析器保留，避免切断网页音频）
+        this.disableAudio();
         this.processor = null;
         this.baseTimeMs = null;
         this.pulseIndex = 0;

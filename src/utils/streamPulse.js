@@ -70,6 +70,9 @@ export class StreamingFunscriptProcessor {
         this.lastPos = FLAT_POSITION
         this.lastVel = 0
 
+        // 外部调制（音频同步）：volume 为 null 时使用 smooth.volume，freqBias 为 0 时不影响频率
+        this.modulation = { volume: null, freqBias: 0 }
+
         // 实时参数：smooth 为当前生效值，target 为用户设定值，两者之间做指数渐变
         this.target = {
             amplitudeWindow: this.options.amplitudeWindow,
@@ -93,6 +96,19 @@ export class StreamingFunscriptProcessor {
         for (const key of SMOOTHED_PARAMS) {
             if (Number.isFinite(partial[key])) this.target[key] = partial[key]
         }
+    }
+
+    /**
+     * 外部调制（音频同步）。
+     * volume 为 null 时沿用配置音量；freqBias 为 -1~1，0 表示不影响频率。
+     */
+    setModulation(modulation = {}) {
+        this.modulation.volume = Number.isFinite(modulation.volume)
+            ? clamp(modulation.volume, 0, 1)
+            : null
+        this.modulation.freqBias = Number.isFinite(modulation.freqBias)
+            ? clamp(modulation.freqBias, -1, 1)
+            : 0
     }
 
     // 按当前脉冲时间推进渐变，避免参数修改造成音/力度突变
@@ -260,7 +276,8 @@ export class StreamingFunscriptProcessor {
         const rawAmplitude = this.amplitudeAt(t)
 
         // 与 FunscriptPulseSource.getPulse 一致：volume 决定动态范围
-        const volume = clamp(this.smooth.volume, 0, 1)
+        // 音频同步开启时使用外部调制的 volume，否则使用配置音量
+        const volume = clamp(this.modulation.volume === null ? this.smooth.volume : this.modulation.volume, 0, 1)
         const amplitude = Math.pow(rawAmplitude, Math.max(1 - volume, 0.001))
 
         // 位置效应：低位置偏 A，高位置偏 B（strength=0 时两通道相同）
@@ -276,11 +293,14 @@ export class StreamingFunscriptProcessor {
             clamp(this.smooth.directionalFreqShift, 0, 1)
         if (this.options.flipDirectionalFreqShift) directionalShift = -directionalShift
 
+        // 音频频谱重心带来的整体频移（未启用音频同步时为 0）
+        const freqBias = clamp(this.modulation.freqBias, -1, 1)
+
         return {
             ampA: round4(clamp(ampA, 0, 1)),
             ampB: round4(clamp(ampB, 0, 1)),
-            freqA: round4(clamp(coreBase - directionalShift, 0, 1)),
-            freqB: round4(clamp(coreBase + directionalShift, 0, 1)),
+            freqA: round4(clamp(coreBase - directionalShift + freqBias, 0, 1)),
+            freqB: round4(clamp(coreBase + directionalShift + freqBias, 0, 1)),
         }
     }
 }
