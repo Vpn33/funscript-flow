@@ -64,7 +64,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                            }}</span>
+                                }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -129,8 +129,7 @@
                 <div class="card">
                     <div class="card-header">
                         <span>🌊 实时流式输出</span>
-                        <button class="btn btn-small" @click="resetStreamConfig"
-                            title="恢复为当前模式保存的参数值">重置为模式默认</button>
+                        <button class="btn btn-small" @click="resetStreamConfig" title="恢复为当前模式保存的参数值">重置为模式默认</button>
                     </div>
 
                     <div class="mode-bar">
@@ -141,8 +140,7 @@
                         </select>
                         <button class="btn btn-small" :disabled="isActiveModeBuiltin" @click="saveStreamMode"
                             title="用当前参数覆盖保存到所选模式">保存</button>
-                        <button class="btn btn-small" @click="saveStreamModeAs"
-                            title="将当前参数另存为新模式">另存为</button>
+                        <button class="btn btn-small" @click="saveStreamModeAs" title="将当前参数另存为新模式">另存为</button>
                         <button class="btn btn-small" :disabled="isActiveModeBuiltin" @click="deleteStreamMode"
                             title="删除所选模式">删除</button>
                     </div>
@@ -187,7 +185,7 @@
                             <div class="setting-row">
                                 <label>{{ slider.label }}:</label>
                                 <span class="slider-value">{{ Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                    }}</span>
+                                }}</span>
                             </div>
                             <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                 v-model.number="streamConfig[slider.key]" />
@@ -2042,8 +2040,19 @@ function stopStreaming(reason = '手动停止') {
 }
 </script>
 <style>
+/* 确保 body 没有默认外边距 */
+body {
+    margin: 0;
+    padding: 0;
+}
+
 #app {
     background: #121212;
+    width: 100%;
+    height: 100vh;
+    /* 或者 100%，取决于您的布局需求 */
+    overflow-x: hidden;
+    /* 防止横向滚动条出现 */
 }
 </style>
 
@@ -2060,6 +2069,13 @@ function stopStreaming(reason = '手动停止') {
     padding: 24px;
     max-width: 1400px;
     margin: 0 auto;
+    box-sizing: border-box;
+}
+
+/* 👇 修复 app-container 防止小屏幕溢出 */
+.app-container {
+    max-width: 100%;
+    width: 100%;
 }
 
 .app-header {
@@ -2096,16 +2112,147 @@ function stopStreaming(reason = '手动停止') {
     }
 }
 
+/* 👇 新增小屏幕响应式（≤768px） */
+@media (max-width: 768px) {
+    .app-container {
+        /* 在小屏幕上限制最大宽度，防止内容溢出 */
+        max-width: 100%;
+        padding: 8px;
+        box-sizing: border-box;
+        overflow-x: hidden;
+    }
+
+    .main-grid {
+        gap: 12px;
+        padding: 0;
+        width: 100%;
+        /* 确保网格列不会超出容器 */
+        min-width: 0;
+    }
+
+    .left-column,
+    .right-column {
+        gap: 12px;
+        width: 100%;
+        /* 允许 flex 子项收缩到内容宽度以下 */
+        min-width: 0;
+    }
+
+    /* 卡片在小屏幕上的样式 */
+    .card {
+        padding: 12px;
+        max-width: 100%;
+        overflow-x: hidden;
+        box-sizing: border-box;
+    }
+
+    .card-header {
+        font-size: 13px;
+        padding-bottom: 8px;
+    }
+
+    /* 按钮在小屏幕上的样式 */
+    .btn {
+        font-size: 12px;
+        padding: 6px 12px;
+    }
+
+    /* 输入框和选择框在小屏幕上的样式 */
+    input[type="text"],
+    select,
+    input[type="number"] {
+        font-size: 12px;
+        padding: 6px 8px;
+    }
+
+    /* 热图弹窗在小屏幕上的样式 */
+    .heatmap-modal {
+        width: 95vw;
+        padding: 12px;
+    }
+
+    /* 表格在小屏幕上的样式 */
+    .library-table {
+        font-size: 11px;
+    }
+
+    .library-table th,
+    .library-table td {
+        padding: 8px 6px;
+    }
+
+    /* 分页器在小屏幕上的样式 */
+    .pagination {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+}
+
+/* 👇 新增超小屏幕响应式（≤480px） */
+@media (max-width: 480px) {
+    .app-container {
+        padding: 4px;
+    }
+
+    .main-grid,
+    .left-column,
+    .right-column {
+        gap: 8px;
+    }
+
+    .card {
+        padding: 10px;
+        border-radius: 6px;
+    }
+
+    .card-header {
+        font-size: 12px;
+        gap: 8px;
+    }
+
+    .btn {
+        font-size: 11px;
+        padding: 5px 10px;
+    }
+
+    input[type="text"],
+    select,
+    input[type="number"] {
+        font-size: 11px;
+        padding: 5px 6px;
+    }
+
+    .heatmap-modal {
+        width: 98vw;
+        padding: 10px;
+        gap: 8px;
+    }
+
+    .library-table th,
+    .library-table td {
+        padding: 6px 4px;
+    }
+
+    .script-content-input {
+        min-height: 150px;
+        font-size: 11px;
+    }
+}
+
 .left-column {
     display: flex;
     flex-direction: column;
     gap: 24px;
+    width: 100%;
+    box-sizing: border-box;
 }
 
 .right-column {
     display: flex;
     flex-direction: column;
     gap: 24px;
+    width: 100%;
+    box-sizing: border-box;
 }
 
 /* ================= 通用卡片样式 ================= */
@@ -2115,6 +2262,8 @@ function stopStreaming(reason = '手动停止') {
     border-radius: 8px;
     padding: 20px;
     box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+    width: 100%;
+    overflow: hidden;
 }
 
 .card-header {
@@ -2378,6 +2527,7 @@ input[type="range"]::-moz-range-thumb {
     background: #252525;
     padding: 12px;
     border-radius: 6px;
+    flex-wrap: wrap;
 }
 
 .action-row input[type="file"] {
@@ -2385,7 +2535,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .action-row .btn {
-    min-width: 140px;
+    flex: 0 0 auto;
+    width: auto;
 }
 
 /* 日志区 */
@@ -2421,6 +2572,19 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ================= 右侧：配置与监听器 ================= */
+.right-column {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.right-column .card {
+    max-width: 100%;
+    width: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
 .listener-config {
     display: flex;
     flex-direction: column;
@@ -2446,6 +2610,13 @@ input[type="range"]::-moz-range-thumb {
     display: flex;
     gap: 8px;
     margin-top: 8px;
+    width: 100%;
+}
+
+/* 👇 修复按钮在小屏幕上的宽度问题 */
+.btn-row .btn {
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 .listener-list {
@@ -2462,6 +2633,9 @@ input[type="range"]::-moz-range-thumb {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
 .listener-actions {
@@ -2469,6 +2643,13 @@ input[type="range"]::-moz-range-thumb {
     align-items: center;
     gap: 8px;
     margin-bottom: 10px;
+    width: 100%;
+}
+
+.item-info {
+    flex: 1 1 auto;
+    overflow: hidden;
+    min-width: 0;
 }
 
 .listener-count {
@@ -2483,9 +2664,9 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .item-info {
-    flex: 1;
+    flex: 1 1 auto;
     overflow: hidden;
-    margin-right: 12px;
+    min-width: 0;
 }
 
 .item-url {
@@ -2496,6 +2677,11 @@ input[type="range"]::-moz-range-thumb {
     text-overflow: ellipsis;
     margin-bottom: 4px;
     font-weight: 500;
+    width: 100%;
+}
+
+.item-actions {
+    flex-shrink: 0;
 }
 
 .item-status {
@@ -2514,6 +2700,10 @@ input[type="range"]::-moz-range-thumb {
 .item-actions {
     display: flex;
     gap: 6px;
+}
+
+.item-actions button {
+    flex-shrink: 0;
 }
 
 .empty-tips {
@@ -2552,6 +2742,7 @@ input[type="range"]::-moz-range-thumb {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
 }
 
 .checkbox-group label {
@@ -2560,6 +2751,7 @@ input[type="range"]::-moz-range-thumb {
     gap: 8px;
     font-size: 13px;
     cursor: pointer;
+    flex: 0 1 auto;
 }
 
 .tip-text {
@@ -2575,10 +2767,12 @@ input[type="range"]::-moz-range-thumb {
     align-items: center;
     gap: 6px;
     margin-bottom: 10px;
+    width: 100%;
+    flex-wrap: wrap;
 }
 
 .mode-select {
-    flex: 1 1 auto;
+    flex: 1 1 120px;
     min-width: 0;
     padding: 5px 8px;
     background: #1a1a1a;
@@ -2600,14 +2794,21 @@ input[type="range"]::-moz-range-thumb {
     border-radius: 6px;
     background: #1a1a1a;
     margin-top: 8px;
+    width: 100%;
 }
 
 .setting-item {
     margin-bottom: 16px;
+    width: 100%;
 }
 
 .setting-item:last-child {
     margin-bottom: 0;
+}
+
+.setting-group {
+    margin-bottom: 16px;
+    width: 100%;
 }
 
 .setting-row {
@@ -2616,10 +2817,16 @@ input[type="range"]::-moz-range-thumb {
     justify-content: space-between;
     margin-bottom: 4px;
     font-size: 13px;
+    width: 100%;
+}
+
+.setting-row label {
+    flex: 0 1 auto;
 }
 
 .number-input {
     width: 80px;
+    flex-shrink: 0;
 }
 
 /* ================= 底部：脚本库 ================= */
@@ -2638,6 +2845,11 @@ input[type="range"]::-moz-range-thumb {
     padding: 16px;
     border-bottom: 1px solid #333;
     background: #202020;
+    width: 100%;
+}
+
+.script-editor .input-group {
+    width: 100%;
 }
 
 .script-content-input {
@@ -2704,8 +2916,6 @@ input[type="range"]::-moz-range-thumb {
 
 .library-table th:nth-child(3) {
     width: 25%;
-    min-width: 320px;
-    /* 👈 加大操作列最小宽度 */
     text-align: center;
 }
 
