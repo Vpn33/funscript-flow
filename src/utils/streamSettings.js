@@ -15,6 +15,8 @@ export const DEFAULT_STREAM_CONFIG = {
     // ===== 音频同步（默认关闭，关闭时不会影响任何原有逻辑） =====
     audioSyncEnabled: false,
     audioVolumeEnabled: true,
+    audioGainEnabled: true,
+    audioSmoothingEnabled: true,
     audioVolumeDepth: 0.5,
     audioPowerEnabled: false,
     audioPowerSplit: false,
@@ -244,6 +246,8 @@ export const AUDIO_SYNC_SLIDERS = [
 export const AUDIO_SYNC_LIVE_KEYS = [
     'audioSyncEnabled',
     'audioVolumeEnabled',
+    'audioGainEnabled',
+    'audioSmoothingEnabled',
     'audioPowerEnabled',
     'audioPowerSplit',
     'audioPowerFromZero',

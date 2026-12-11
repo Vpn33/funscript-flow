@@ -124,11 +124,22 @@ export class AudioReactiveAnalyzer {
 }
 
 /**
+ * 音频平滑的生效值：关闭音频平滑开关时不做平滑。
+ */
+export function effectiveSmoothing(config) {
+    if (config.audioSmoothingEnabled === false) return 0
+    return clamp(Number(config.audioSmoothing) || 0, 0, 0.95)
+}
+
+/**
  * 把原始音频指标换算成调制目标。
  * 注意：所有分支都受开关控制，未开启时返回中性值，不影响原有逻辑。
  */
 export function computeAudioTargets(data, config) {
-    const gain = clamp(Number(config.audioGain) || 1, 0.1, 8)
+    // 关闭输入增益开关时按 1（不放大）计算
+    const gain = config.audioGainEnabled === false
+        ? 1
+        : clamp(Number(config.audioGain) || 1, 0.5, 4)
     const amplitude = clamp(data.amplitude * gain, 0, 1)
     const low = clamp(data.low * gain, 0, 1)
     const high = clamp(data.high * gain, 0, 1)

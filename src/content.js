@@ -5,6 +5,7 @@ import {
     AudioPowerController,
     computeAudioTargets,
     computePowerRatios,
+    effectiveSmoothing,
 } from './utils/audioReactive';
 import {
     DEFAULT_STREAM_CONFIG,
@@ -351,7 +352,9 @@ class SourcePageStreamer {
             if (partial.audioSyncEnabled && this.config.audioSyncEnabled) this.ensureAudio();
             else if (!partial.audioSyncEnabled) this.disableAudio();
         }
-        if ('audioSmoothing' in partial && this.audio) this.audio.setSmoothing(partial.audioSmoothing);
+        if (('audioSmoothing' in partial || 'audioSmoothingEnabled' in partial) && this.audio) {
+            this.audio.setSmoothing(effectiveSmoothing(this.config));
+        }
         if ('audioPowerEnabled' in partial) {
             if (partial.audioPowerEnabled && this.config.audioSyncEnabled) {
                 this.power.prepare(this.config.audioPowerFromZero);
@@ -384,7 +387,7 @@ class SourcePageStreamer {
         if (!this.config.audioSyncEnabled) return;
         if (this.audio) {
             this.audio.start();
-            this.audio.setSmoothing(this.config.audioSmoothing);
+            this.audio.setSmoothing(effectiveSmoothing(this.config));
             return;
         }
 
@@ -407,7 +410,7 @@ class SourcePageStreamer {
         try {
             const analyzer = new AudioReactiveAnalyzer();
             analyzer.attach(this.video, { connectSpeakers: true });
-            analyzer.setSmoothing(this.config.audioSmoothing);
+            analyzer.setSmoothing(effectiveSmoothing(this.config));
             this.audio = analyzer;
             console.log('FunScript Flow: 音频同步已启用。');
             if (this.config.audioPowerEnabled) this.power.prepare(this.config.audioPowerFromZero);
@@ -437,9 +440,10 @@ class SourcePageStreamer {
 
         const data = this.audio.read();
         const targets = computeAudioTargets(data, this.config);
+        // 只在对应开关开启时才应用调制
         this.processor.setModulation({
             volume: this.config.audioVolumeEnabled ? targets.volume : null,
-            freqBias: targets.freqBias,
+            freqBias: this.config.audioFreqEnabled ? targets.freqBias : 0,
         });
         if (this.config.audioPowerEnabled) {
             this.power.update(computePowerRatios(targets, this.config), this.config.audioPowerDepth);

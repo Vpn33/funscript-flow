@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
     <div class="app-container">
         <header class="app-header">
             <h1>Funscript Flow 生成器</h1>
@@ -234,7 +234,7 @@
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioVolumeDepth" />
-                                    <div class="tip-text">声音越大，实时音量参数越高；安静时回到当前音量。</div>
+                                    <div class="tip-text" v-html="getSliderTip('audioVolumeDepth')"></div>
                                 </template>
                             </div>
 
@@ -266,9 +266,7 @@
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioPowerDepth" />
-                                    <div class="tip-text">
-                                        通过 /status 读取 power_a_limit / power_b_limit 作为上限，停止流式时恢复原强度。
-                                    </div>
+                                    <div class="tip-text" v-html="getSliderTip('audioPowerDepth')"></div>
                                 </template>
                             </div>
 
@@ -286,27 +284,39 @@
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioFreqDepth" />
-                                    <div class="tip-text">
-                                        音频 20-2400Hz 的频谱重心对应波形频率的 1-200Hz：低频偏慢、高频偏快，安静时不影响。
-                                    </div>
+                                    <div class="tip-text" v-html="getSliderTip('audioFreqDepth')"></div>
                                 </template>
                             </div>
 
                             <!-- 通用参数 -->
                             <div class="audio-param">
-                                <div class="setting-row">
-                                    <span>输入增益</span>
-                                    <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1) }}</span>
-                                </div>
-                                <input type="range" min="0.5" max="4" step="0.1"
-                                    v-model.number="streamConfig.audioGain" />
-                                <div class="setting-row" style="margin-top: 8px;">
-                                    <span>音频平滑</span>
-                                    <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2)
-                                        }}</span>
-                                </div>
-                                <input type="range" min="0" max="0.95" step="0.05"
-                                    v-model.number="streamConfig.audioSmoothing" />
+                                <label>
+                                    <input type="checkbox" v-model="streamConfig.audioGainEnabled" />
+                                    输入增益（0.5-4）
+                                </label>
+                                <template v-if="streamConfig.audioGainEnabled">
+                                    <div class="setting-row">
+                                        <span>增益值</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1) }}</span>
+                                    </div>
+                                    <input type="range" min="0.5" max="4" step="0.1"
+                                        v-model.number="streamConfig.audioGain" />
+                                    <div class="tip-text" v-html="getSliderTip('audioGain')"></div>
+                                </template>
+
+                                <label>
+                                    <input type="checkbox" v-model="streamConfig.audioSmoothingEnabled" />
+                                    音频平滑（0-0.95）
+                                </label>
+                                <template v-if="streamConfig.audioSmoothingEnabled">
+                                    <div class="setting-row">
+                                        <span>平滑值</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2) }}</span>
+                                    </div>
+                                    <input type="range" min="0" max="0.95" step="0.05"
+                                        v-model.number="streamConfig.audioSmoothing" />
+                                    <div class="tip-text" v-html="getSliderTip('audioSmoothing')"></div>
+                                </template>
                             </div>
 
                             <div class="tip-text">
@@ -563,6 +573,7 @@ import {
     AudioPowerController,
     computeAudioTargets,
     computePowerRatios,
+    effectiveSmoothing,
 } from '../utils/audioReactive'
 import {
     DEFAULT_STREAM_CONFIG,
@@ -574,6 +585,7 @@ import {
     STREAM_ACTIVE_MODE_STORAGE_KEY,
     BUILTIN_STREAM_MODES,
     mergeStreamModes,
+    AUDIO_SYNC_SLIDERS,
 } from '../utils/streamSettings'
 import { matchListenerUrl } from '../utils/urlMatch'
 import { FunConverter, FunMapper } from 'funscript-utils'
@@ -613,6 +625,12 @@ watch(() => streamConfig, (newConfig) => {
     try { localStorage.setItem(STREAM_CONFIG_STORAGE_KEY, JSON.stringify(newConfig)) } catch (e) { }
     syncStreamConfigToStorage()
 }, { deep: true })
+
+// 辅助函数：从滑块定义中获取提示文案
+function getSliderTip(key) {
+    const slider = AUDIO_SYNC_SLIDERS.find((s) => s.key === key)
+    return slider ? slider.tip : ''
+}
 
 // 流式参数模式
 const getInitialStreamModes = () => {
@@ -803,7 +821,7 @@ async function enableAudioSync() {
         try {
             const analyzer = new AudioReactiveAnalyzer()
             analyzer.attach(video, { connectSpeakers: false })
-            analyzer.setSmoothing(streamConfig.audioSmoothing)
+            analyzer.setSmoothing(effectiveSmoothing(streamConfig))
             audioAnalyzer = analyzer
             addLog('音频同步已启用，开始分析视频音频。', 'good')
         } catch (error) {
@@ -814,7 +832,7 @@ async function enableAudioSync() {
         }
     } else {
         audioAnalyzer.start()
-        audioAnalyzer.setSmoothing(streamConfig.audioSmoothing)
+        audioAnalyzer.setSmoothing(effectiveSmoothing(streamConfig))
     }
 
     // 静音状态下 Web Audio 读不到数据；分析图不连扬声器，取消静音不会出声
@@ -892,8 +910,8 @@ watch(() => streamConfig.audioPowerLowToB, (enabled) => {
     audioPowerController.prepare(streamConfig.audioPowerFromZero)
 })
 
-watch(() => streamConfig.audioSmoothing, (value) => {
-    if (audioAnalyzer) audioAnalyzer.setSmoothing(value)
+watch(() => [streamConfig.audioSmoothing, streamConfig.audioSmoothingEnabled], () => {
+    if (audioAnalyzer) audioAnalyzer.setSmoothing(effectiveSmoothing(streamConfig))
 })
 
 const listeners = ref([])
