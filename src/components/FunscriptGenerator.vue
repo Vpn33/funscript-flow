@@ -64,7 +64,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                                }}</span>
+                            }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -192,7 +192,7 @@
                                     <label>{{ slider.label }}:</label>
                                     <span class="slider-value">{{
                                         Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                        }}</span>
+                                    }}</span>
                                 </div>
                                 <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                     v-model.number="streamConfig[slider.key]" />
@@ -230,7 +230,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioVolumeDepth).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioVolumeDepth" />
@@ -262,7 +262,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioPowerDepth).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioPowerDepth" />
@@ -280,7 +280,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioFreqDepth).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioFreqDepth" />
@@ -292,14 +292,15 @@
                             <div class="audio-param">
                                 <label>
                                     <input type="checkbox" v-model="streamConfig.audioGainEnabled" />
-                                    输入增益（0.5-4）
+                                    输入增益（0-4）
                                 </label>
                                 <template v-if="streamConfig.audioGainEnabled">
                                     <div class="setting-row">
                                         <span>增益值</span>
-                                        <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1) }}</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1)
+                                            }}</span>
                                     </div>
-                                    <input type="range" min="0.5" max="4" step="0.1"
+                                    <input type="range" min="0" max="4" step="0.1"
                                         v-model.number="streamConfig.audioGain" />
                                     <div class="tip-text" v-html="getSliderTip('audioGain')"></div>
                                 </template>
@@ -311,7 +312,8 @@
                                 <template v-if="streamConfig.audioSmoothingEnabled">
                                     <div class="setting-row">
                                         <span>平滑值</span>
-                                        <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2) }}</span>
+                                        <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2)
+                                            }}</span>
                                     </div>
                                     <input type="range" min="0" max="0.95" step="0.05"
                                         v-model.number="streamConfig.audioSmoothing" />
@@ -842,7 +844,15 @@ async function enableAudioSync() {
     video.volume = 1
 
     if (streamConfig.audioPowerEnabled) {
-        await audioPowerController.prepare(streamConfig.audioPowerFromZero)
+        addLog('正在初始化音频电源调制...', 'info')
+        const success = await audioPowerController.prepare(streamConfig.audioPowerFromZero)
+        if (success) {
+            addLog(`✅ 音频电源调制已就绪：上限 A=${audioPowerController.limits.a}/B=${audioPowerController.limits.b}, 基准 A=${audioPowerController.base.a}/B=${audioPowerController.base.b}`, 'good')
+            addLog('🔊 开始监控音频能量并调制电源强度。', 'info')
+        } else {
+            addLog('⚠️ 无法读取设备电源状态，振幅→电源强度功能将不会生效。请确保 Howl 设备已连接并支持该功能。', 'warn')
+            streamConfig.audioPowerEnabled = false
+        }
     }
 }
 
@@ -871,12 +881,31 @@ function applyAudioModulation() {
 
     const data = audioAnalyzer.read()
     const targets = computeAudioTargets(data, streamConfig)
+
     streamProcessor.setModulation({
         volume: streamConfig.audioVolumeEnabled ? targets.volume : null,
         freqBias: targets.freqBias,
     })
+
     if (streamConfig.audioPowerEnabled) {
-        audioPowerController.update(computePowerRatios(targets, streamConfig), streamConfig.audioPowerDepth)
+        // 使用用户在 UI 上设置的输入增益（如果没有开启增益，默认给 2.0）
+        const powerGain = streamConfig.audioGainEnabled ? streamConfig.audioGain : 2.0;
+        const safeTargets = {
+            ...targets,
+            low: Math.min(1, data.low * powerGain),
+            high: Math.min(1, data.high * powerGain)
+        };
+
+        // 获取当前配置的平滑值（如果开启了平滑，否则用默认值 0.5）
+        const smoothValue = streamConfig.audioSmoothingEnabled ? streamConfig.audioSmoothing : 0.5;
+
+        // 依然使用你原版的 computePowerRatios 来计算比例，保留原有映射逻辑
+        const ratios = computePowerRatios(safeTargets, streamConfig);
+
+        // 打印新的比例，确认它在波动
+        // addLog(`🔊 Power ratios: A=${ratios.a.toFixed(3)} B=${ratios.b.toFixed(3)}, depth=${streamConfig.audioPowerDepth.toFixed(2)} smoothValue=${smoothValue.toFixed(2)}`, 'info')
+
+        audioPowerController.update(ratios, streamConfig.audioPowerDepth, smoothValue)
     }
 
     const now = performance.now()
@@ -895,8 +924,19 @@ watch(() => streamConfig.audioSyncEnabled, (enabled) => {
 
 watch(() => streamConfig.audioPowerEnabled, (enabled) => {
     if (!streamConfig.audioSyncEnabled || !isStreaming.value) return
-    if (enabled) audioPowerController.prepare(streamConfig.audioPowerFromZero)
-    else audioPowerController.restore()
+    if (enabled && audioPowerController.ready === false) {
+        // 在流式启动后才勾选，且控制器未准备好，需要延迟初始化
+        addLog('检测到电源强度开关已开启，等待设备响应...', 'info')
+        const success = audioPowerController.prepare(streamConfig.audioPowerFromZero)
+        if (success) {
+            addLog('音频电源调制已就绪。', 'good')
+        } else {
+            addLog('⚠️ 无法读取设备电源状态，振幅→电源强度功能将不会生效。', 'warn')
+            streamConfig.audioPowerEnabled = false
+        }
+    } else if (!enabled) {
+        audioPowerController.restore()
+    }
 })
 
 watch(() => streamConfig.audioPowerFromZero, (fromZero) => {

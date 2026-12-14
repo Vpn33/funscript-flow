@@ -192,6 +192,7 @@ export class AudioPowerController {
         this.restoreValues = null
         this.base = null
         this.smooth = { a: 0, b: 0 }
+        this.smoothDepth = 0
         this.lastSent = { a: -1, b: -1 }
     }
 
@@ -231,29 +232,46 @@ export class AudioPowerController {
     }
 
     /** 每个脉冲周期调用：平滑逼近目标值，并限制调用频率 */
-    update(ratios, depth) {
+    // 👇 增加一个 smoothingConfig 参数，把你 UI 上的滑块值传进来
+    update(ratios, depth, smoothingConfig = 0.5) {
         if (!this.ready || !this.limits || !this.base) return
+
+        // 安全初始化
+        if (!this.smooth) this.smooth = { a: this.base.a, b: this.base.b }
+        if (!this.lastSent) this.lastSent = { a: -1, b: -1 }
+        if (!this.lastSentAt) this.lastSentAt = 0
+        if (!this.lastTickAt) this.lastTickAt = performance.now()
 
         const now = performance.now()
         const dt = this.lastTickAt ? Math.min(now - this.lastTickAt, 500) : 16
         this.lastTickAt = now
 
-        const k = 1 - Math.exp(-dt / 120)
+        // 👇 核心修改：将滑块的值映射为时间常数。
+        // 滑块越小 (0)，响应越快；滑块越大 (0.95)，惯性越大、越平滑。
+        // 设定最灵敏为 30ms，最平滑为 300ms
+        const tau = 100 + smoothingConfig * 1000;
+        const k = 1 - Math.exp(-dt / tau)
+
         const depthValue = clamp(Number(depth) || 0, 0, 1)
-        const targetA = this.base.a + clamp(ratios.a, 0, 1) * depthValue * (this.limits.a - this.base.a)
-        const targetB = this.base.b + clamp(ratios.b, 0, 1) * depthValue * (this.limits.b - this.base.b)
+        const ratioA = clamp(Number(ratios.a ?? ratios[0]) || 0, 0, 1)
+        const ratioB = clamp(Number(ratios.b ?? ratios[1]) || 0, 0, 1)
+
+        const targetA = this.base.a + ratioA * depthValue * (this.limits.a - this.base.a)
+        const targetB = this.base.b + ratioB * depthValue * (this.limits.b - this.base.b)
 
         this.smooth.a += (targetA - this.smooth.a) * k
         this.smooth.b += (targetB - this.smooth.b) * k
 
-        if (now - this.lastSentAt < 150) return
+        if (now - this.lastSentAt < 100) return // 10Hz 发送频率
 
         const outA = Math.round(clamp(this.smooth.a, 0, this.limits.a))
         const outB = Math.round(clamp(this.smooth.b, 0, this.limits.b))
+
         if (outA === this.lastSent.a && outB === this.lastSent.b) return
 
         this.lastSentAt = now
         this.lastSent = { a: outA, b: outB }
+
         this.callApi('/set_power', { power_a: outA, power_b: outB }).catch((error) => {
             const time = Date.now()
             if (time - this.lastErrorAt < 3000) return

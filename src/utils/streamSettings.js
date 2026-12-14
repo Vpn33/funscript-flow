@@ -224,7 +224,7 @@ export const AUDIO_SYNC_SLIDERS = [
     {
         key: 'audioGain',
         label: '输入增益',
-        min: 0.5,
+        min: 0,
         max: 4,
         step: 0.1,
         digits: 1,
@@ -232,7 +232,7 @@ export const AUDIO_SYNC_SLIDERS = [
     },
     {
         key: 'audioSmoothing',
-        label: '音频平滑 (0-0.95)',
+        label: '音频采样平滑 (0-0.95)',
         min: 0,
         max: 0.95,
         step: 0.05,

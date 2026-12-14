@@ -289,8 +289,11 @@ async function callHowlApi(endpoint, data = {}, port = 4695, method = 'POST') {
         }
 
         const url = `${serverAddress}:${port}${endpoint}`;
+        // stream_pulse和set_power接口数据太频繁了，不打印
+        if (url.indexOf('stream_pulse') == -1 && method === url.indexOf('set_power') == -1) {
+            console.log('Funscript Flow: 调用Howl API:', url, '方法:', method, '数据:', data);
+        }
 
-        console.log('Funscript Flow: 调用Howl API:', url, '方法:', method, '数据:', data);
 
         const headers = {
             'Content-Type': 'application/json',

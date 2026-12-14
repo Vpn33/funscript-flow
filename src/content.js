@@ -446,7 +446,20 @@ class SourcePageStreamer {
             freqBias: this.config.audioFreqEnabled ? targets.freqBias : 0,
         });
         if (this.config.audioPowerEnabled) {
-            this.power.update(computePowerRatios(targets, this.config), this.config.audioPowerDepth);
+            // 使用用户在 UI 上设置的输入增益（如果没有开启增益，默认给 2.0）
+            const powerGain = this.config.audioGainEnabled ? this.config.audioGain : 2.0;
+            const safeTargets = {
+                ...targets,
+                low: Math.min(1, data.low * powerGain),
+                high: Math.min(1, data.high * powerGain)
+            };
+
+            // 获取当前配置的平滑值（如果开启了平滑，否则用默认值 0.5）
+            const smoothValue = this.config.audioSmoothingEnabled ? this.config.audioSmoothing : 0.5;
+
+            // 依然使用你原版的 computePowerRatios 来计算比例，保留原有映射逻辑
+            const ratios = computePowerRatios(safeTargets, this.config);
+            this.power.update(ratios, this.config.audioPowerDepth, smoothValue);
         }
     }
 
