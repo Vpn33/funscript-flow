@@ -51,7 +51,7 @@ export function createStreamPanel({
 
     const host = document.createElement('div')
     host.id = HOST_ID
-    host.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;'
+    host.style.cssText = `position:fixed;top:16px;right:16px;z-index:2147483647;opacity: ${config.opacity || 0.95}`
     const shadow = host.attachShadow({ mode: 'open' })
 
     const sliderHtml = STREAM_SLIDERS.map((slider) => `
@@ -100,6 +100,7 @@ export function createStreamPanel({
                 font-size: 12px;
                 line-height: 1.4;
             }
+            .panel.collapsed .body { display: none; }
             .header {
                 display: flex;
                 align-items: center;
@@ -159,6 +160,12 @@ export function createStreamPanel({
             }
             .check { display: flex; align-items: center; gap: 6px; color: #ccc; cursor: pointer; }
             .check input { margin: 0; }
+            .opacity-row label { color: #aaa; font-size: 11px; }
+            .opacity-row input[type="range"] {
+                flex: 1;
+                padding: 2px 4px;
+                background: transparent;
+            }
             .audio-section {
                 display: flex;
                 flex-direction: column;
@@ -233,6 +240,10 @@ export function createStreamPanel({
                 <button class="icon-btn" data-act="close" title="关闭">×</button>
             </div>
             <div class="body">
+                <div class="row opacity-row" style="flex-direction: column; align-items: stretch; padding-bottom: 6px;">
+                    <label style="margin-bottom: 4px; color: #aaa;">透明度:</label>
+                    <input type="range" id="opacity-slider" min="0.1" max="1" step="0.05" value="${config.opacity || 0.95}" data-live="opacity" />
+                </div>
                 <div class="mode-bar">
                     <select class="mode-select" title="选择参数模式"></select>
                     <button class="mode-btn" data-act="mode-save" title="用当前参数覆盖保存到所选模式">保存</button>
@@ -302,6 +313,7 @@ export function createStreamPanel({
     const header = shadow.querySelector('.header')
     const body = shadow.querySelector('.body')
     const statusEl = shadow.querySelector('.status')
+    const opacitySlider = shadow.querySelector('#opacity-slider')
 
     // 音频同步总开关控制参数区显示
     const audioMasterInput = shadow.querySelector('[data-live="audioSyncEnabled"]')
@@ -310,6 +322,15 @@ export function createStreamPanel({
         if (audioBody && audioMasterInput) audioBody.style.display = audioMasterInput.checked ? 'flex' : 'none'
     }
     if (audioMasterInput) audioMasterInput.addEventListener('change', syncAudioVisibility)
+
+    // 默认折叠，透明度控制
+    panel.classList.add('collapsed')  // 默认收起状态
+    opacitySlider.addEventListener('input', () => {
+        const opacity = Number(opacitySlider.value)
+        host.style.opacity = String(opacity)
+        config.opacity = opacity
+        onLiveChange({ opacity })
+    })
 
     // ===== 拖动（Pointer Events 同时兼容鼠标与触屏） =====
     let dragging = false
@@ -501,9 +522,8 @@ export function createStreamPanel({
 
     // ===== 收起 / 关闭 =====
     const toggleCollapse = () => {
-        const hidden = body.style.display === 'none'
-        body.style.display = hidden ? 'flex' : 'none'
-        panel.classList.toggle('collapsed', !hidden)
+        const isCollapsed = panel.classList.contains('collapsed')
+        panel.classList.toggle('collapsed', !isCollapsed)
     }
 
     shadow.querySelector('[data-act="min"]').addEventListener('click', toggleCollapse)
