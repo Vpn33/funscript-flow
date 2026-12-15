@@ -227,6 +227,8 @@ export function createStreamPanel({
             }
             .reset:hover { background: #444; }
             .hint { color: #666; font-size: 11px; text-align: right; }
+            .right-tools { font-weight: 1000; font-size: large;}
+            .right-tools:hover { color: #fd0000ff; }
     `
 
     shadow.innerHTML = `
@@ -236,8 +238,8 @@ export function createStreamPanel({
                 <span class="status">等待播放</span>
                 <button class="icon-btn toggle-btn" data-act="toggle" title="开始/停止">▶</button>
                 <button class="icon-btn retry-btn" data-act="retry" title="重试光流" style="display:none">↻</button>
-                <button class="icon-btn" data-act="min" title="收起">—</button>
-                <button class="icon-btn" data-act="close" title="关闭">×</button>
+                <button class="icon-btn right-tools" data-act="min" title="收起">—</button>
+                <button class="icon-btn right-tools" data-act="close" title="关闭">×</button>
             </div>
             <div class="body">
                 <div class="row opacity-row" style="flex-direction: column; align-items: stretch; padding-bottom: 6px;">
