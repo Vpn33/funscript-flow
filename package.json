@@ -1,6 +1,6 @@
 {
   "name": "funscript-flow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A Chrome extension built with Vue 3 and TypeScript to generate FunScript for videos.",
   "private": true,
   "type": "module",

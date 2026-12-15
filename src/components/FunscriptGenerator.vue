@@ -66,7 +66,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                                }}</span>
+                            }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -148,7 +148,7 @@
                                 <div class="setting-row">
                                     <span>A 通道强度:</span>
                                     <span><span class="slider-value">{{ formatPower(howlStatus.options.power_a)
-                                            }}</span> / {{ howlStatus.options.power_a_limit }}</span>
+                                    }}</span> / {{ howlStatus.options.power_a_limit }}</span>
                                 </div>
                                 <input type="range" min="0" :max="howlStatus.options.power_a_limit"
                                     v-model.number="howlStatus.options.power_a"
@@ -159,7 +159,7 @@
                                 <div class="setting-row">
                                     <span>B 通道强度:</span>
                                     <span><span class="slider-value">{{ formatPower(howlStatus.options.power_b)
-                                            }}</span> / {{ howlStatus.options.power_b_limit }}</span>
+                                    }}</span> / {{ howlStatus.options.power_b_limit }}</span>
                                 </div>
                                 <input type="range" min="0" :max="howlStatus.options.power_b_limit"
                                     v-model.number="howlStatus.options.power_b"
@@ -269,7 +269,7 @@
                                     <label>{{ slider.label }}:</label>
                                     <span class="slider-value">{{
                                         Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                        }}</span>
+                                    }}</span>
                                 </div>
                                 <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                     v-model.number="streamConfig[slider.key]" />
@@ -307,7 +307,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioVolumeDepth).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioVolumeDepth" />
@@ -339,7 +339,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioPowerDepth).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioPowerDepth" />
@@ -357,7 +357,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioFreqDepth).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioFreqDepth" />
@@ -375,7 +375,7 @@
                                     <div class="setting-row">
                                         <span>增益值</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1)
-                                        }}</span>
+                                            }}</span>
                                     </div>
                                     <input type="range" min="0.5" max="4" step="0.1"
                                         v-model.number="streamConfig.audioGain" />
@@ -390,7 +390,7 @@
                                     <div class="setting-row">
                                         <span>平滑值</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2)
-                                        }}</span>
+                                            }}</span>
                                     </div>
                                     <input type="range" min="0" max="0.95" step="0.05"
                                         v-model.number="streamConfig.audioSmoothing" />
@@ -2158,6 +2158,9 @@ function toggleHowlPlayer() {
 }
 
 function updateChannelPower(channel, value) {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
+
+    const payload = {};
     if (channel === 0) payload.power_a = value;
     else payload.power_b = value;
 
@@ -3659,5 +3662,15 @@ input[type="range"]::-moz-range-thumb {
     gap: 8px;
     font-size: 13px;
     padding: 6px 0;
+}
+
+.status-ok {
+    color: #4caf50;
+    font-weight: 600;
+}
+
+.status-error {
+    color: #f44336;
+    font-weight: 600;
 }
 </style>
