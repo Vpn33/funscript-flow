@@ -1,7 +1,7 @@
 {
-  "name": "funscript-flow-chrome-extension",
+  "name": "funscript-flow",
   "version": "1.0.0",
-  "description": "A Chrome extension built with Vue 3",
+  "description": "A Chrome extension built with Vue 3 and TypeScript to generate FunScript for videos.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,6 +25,7 @@
     "hls.js": "^1.7.4",
     "oflow": "^0.4.0",
     "pinia": "^4.0.3",
+    "vite-plugin-zip-pack": "^1.2.4",
     "vue": "^3.5.42",
     "vue-router": "^5.3.1"
   },
