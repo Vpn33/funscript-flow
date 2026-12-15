@@ -1,7 +1,9 @@
 ﻿﻿<template>
     <div class="app-container">
         <header class="app-header">
-            <h1>Funscript Flow 生成器</h1>
+            <h1>Funscript Flow 生成器 <div class="version"> Ver. {{ pkg.version }}</div>
+            </h1>
+
             <div class="subtitle">根据视频光流计算转化为Funscript脚本或Howl数据流</div>
         </header>
 
@@ -292,7 +294,7 @@
                             <div class="audio-param">
                                 <label>
                                     <input type="checkbox" v-model="streamConfig.audioGainEnabled" />
-                                    输入增益（0-4）
+                                    输入增益（0.5-4）
                                 </label>
                                 <template v-if="streamConfig.audioGainEnabled">
                                     <div class="setting-row">
@@ -300,7 +302,7 @@
                                         <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1)
                                             }}</span>
                                     </div>
-                                    <input type="range" min="0" max="4" step="0.1"
+                                    <input type="range" min="0.5" max="4" step="0.1"
                                         v-model.number="streamConfig.audioGain" />
                                     <div class="tip-text" v-html="getSliderTip('audioGain')"></div>
                                 </template>
@@ -560,6 +562,7 @@
 <script setup>
 // === 逻辑部分与原版完全保持一致 ===
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import pkg from '../../package.json'
 import * as oflowPkg from 'oflow'
 import Hls from 'hls.js'
 import {
@@ -888,8 +891,8 @@ function applyAudioModulation() {
     })
 
     if (streamConfig.audioPowerEnabled) {
-        // 使用用户在 UI 上设置的输入增益（如果没有开启增益，默认给 2.0）
-        const powerGain = streamConfig.audioGainEnabled ? streamConfig.audioGain : 2.0;
+        // 使用用户在 UI 上设置的输入增益（如果没有开启增益，默认给 0.5）
+        const powerGain = streamConfig.audioGainEnabled ? streamConfig.audioGain : 0.5;
         const safeTargets = {
             ...targets,
             low: Math.min(1, data.low * powerGain),
@@ -1057,10 +1060,9 @@ function loadListenerConfig() {
                     "id": "1796626177500",
                     "streamWithSourcePage": true,
                     "titleSelector": "[data-role=\"video-title\"] h1",
-                    "url": "xhamster.com/videos/\\w+",
+                    "url": "(xhamster.com|xhzone.life)/videos/\\w+",
                     "videoSelector": "video#xplayer__video"
                 },
-                { "id": "1796626177500", "streamWithSourcePage": true, "titleSelector": "[data-role=\"video-title\"] h1", "url": "xhamster.com/videos/\\w+", "videoSelector": "video#xplayer__video" },
                 {
                     "id": "1796627918957",
                     "streamWithSourcePage": true,
@@ -1068,7 +1070,6 @@ function loadListenerConfig() {
                     "url": "xvideos.com/video.\\w+/\\w+",
                     "videoSelector": "#html5video video"
                 },
-                { "id": "1796627918957", "streamWithSourcePage": true, "titleSelector": ".page-title", "url": "xvideos.com/video.\\w+/\\w+", "videoSelector": "#html5video video" },
                 {
                     "id": "1796628083080",
                     "streamWithSourcePage": false,
@@ -1092,16 +1093,9 @@ function loadListenerConfig() {
                 },
                 {
                     "id": "1796786859319",
-                    "streamWithSourcePage": true,
+                    "streamWithSourcePage": false,
                     "titleSelector": "h1",
                     "url": "crazyshit.com/cnt/medias/\\w+",
-                    "videoSelector": "video"
-                },
-                {
-                    "id": "1796798795544",
-                    "streamWithSourcePage": true,
-                    "titleSelector": "h1",
-                    "url": "av01.media/cn/video/\\d+/\\w+",
                     "videoSelector": "video"
                 }
             ];
@@ -2364,6 +2358,13 @@ body {
     /* 或者 100%，取决于您的布局需求 */
     overflow-x: hidden;
     /* 防止横向滚动条出现 */
+}
+
+.version {
+    display: inline-block;
+    font-size: small;
+    color: #00c147;
+    ;
 }
 </style>
 

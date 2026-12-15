@@ -425,7 +425,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // 只处理带 action 的控制类消息，其他消息（如 type: 'fetch-json'）交给其他监听器
     if (!action) return;
 
-    console.log('Funscript Flow: 收到来自content.js的消息:', action);
+    if (action !== 'howl_api') {
+        console.log('Funscript Flow: 收到来自content.js的消息:', action);
+    }
 
     // 使用异步处理所有消息
     (async () => {

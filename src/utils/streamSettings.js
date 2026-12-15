@@ -25,7 +25,7 @@ export const DEFAULT_STREAM_CONFIG = {
     audioPowerDepth: 0.5,
     audioFreqEnabled: false,
     audioFreqDepth: 0.25,
-    audioGain: 1,
+    audioGain: 0.5,
     audioSmoothing: 0.6,
 }
 
@@ -223,8 +223,8 @@ export const AUDIO_SYNC_SLIDERS = [
     },
     {
         key: 'audioGain',
-        label: '输入增益',
-        min: 0,
+        label: '输入增益 (0.5-4)',
+        min: 0.5,
         max: 4,
         step: 0.1,
         digits: 1,

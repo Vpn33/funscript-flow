@@ -83,7 +83,7 @@ if (topDomain === 'xvideos.com' && pathname.match(/\/video.\w+\/\w+/)) {
 if (topDomain === 'pornhub.com' && pathname.match(/view_video.php\?viewkey=\w+/)) {
     injected = injectScript(chrome.runtime.getURL('phub.js'), 'body') || injected;
 }
-if (topDomain === 'xhamster.com' && pathname.match(/\/videos\/\w+/)) {
+if ((topDomain === 'xhamster.com' || topDomain === 'xhzone.life') && pathname.match(/\/videos\/\w+/)) {
     injected = injectScript(chrome.runtime.getURL('xhm.js'), 'body') || injected;
 }
 if (topDomain === 'x.com' && pathname.match(/\/\w+\/status\/\w+/)) {
@@ -446,8 +446,8 @@ class SourcePageStreamer {
             freqBias: this.config.audioFreqEnabled ? targets.freqBias : 0,
         });
         if (this.config.audioPowerEnabled) {
-            // 使用用户在 UI 上设置的输入增益（如果没有开启增益，默认给 2.0）
-            const powerGain = this.config.audioGainEnabled ? this.config.audioGain : 2.0;
+            // 使用用户在 UI 上设置的输入增益（如果没有开启增益，默认给 0.5）
+            const powerGain = this.config.audioGainEnabled ? this.config.audioGain : 0.5;
             const safeTargets = {
                 ...targets,
                 low: Math.min(1, data.low * powerGain),
