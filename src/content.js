@@ -571,7 +571,7 @@ class SourcePageStreamer {
 // 绑定视频事件：播放→开始流式，暂停/结束→停止流式，跳转→重建流式
 const boundSourceVideos = new WeakSet();
 
-function bindSourcePageStreaming(selector, streamConfig, modesState) {
+function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus) {
     let streamer = null;
     let boundVideo = null;
     let panel = null;
@@ -692,6 +692,31 @@ function bindSourcePageStreaming(selector, streamConfig, modesState) {
                 saveActiveStreamMode(modesState);
                 if (panel) panel.setModes(modesState.list, modesState.activeId);
             },
+            howlStatus,
+            onHowlChange: async ({ key, value }) => {
+                const attr = key.split('.')[1];
+                let api = '';
+                let payload = {};
+                if (key.indexOf('player') !== -1) {
+                    api = '/' + key;
+                } else if (attr.indexOf('power') !== -1) {
+                    payload[attr] = value;
+                    api = '/set_power';
+                } else {
+                    api = '/set_' + attr;
+                    payload.value = value;
+                }
+                callHowlApi(api, payload).then((response) => {
+                    if (response.success) {
+                        howlStatus.connected = true;
+                        Object.assign(howlStatus, response.data)
+                        return howlStatus;
+                    }
+                    return Promise.reject(response);
+                }).catch((error) => {
+                    console.warn(`音频电源强度推送失败：${error.message || error}`, 'warn')
+                })
+            }
         });
     };
 
@@ -770,6 +795,25 @@ async function initSourcePageStreaming(page) {
         list: mergeStreamModes(modesStore[STREAM_MODES_STORAGE_KEY]),
         activeId: activeStore[STREAM_ACTIVE_MODE_STORAGE_KEY] || BUILTIN_STREAM_MODES[0].id,
     };
+    // Howl 状态监控相关响应式数据
+    let howlStatus = {
+        connected: false,
+        options: {
+            power_a: 0,
+            power_b: 0,
+            power_a_limit: 100,
+            power_b_limit: 100,
+            mute: false,
+            auto_increase_power: false,
+            swap_channels: false
+        },
+        player: {
+            playing: false,
+            position: 0,
+            title: '',
+            duration: 0
+        }
+    };
 
     // 监听扩展页面写入的配置 / 模式变化，实时同步到本页面
     if (chrome.storage.onChanged && !initSourcePageStreaming.storageBound) {
@@ -803,7 +847,7 @@ async function initSourcePageStreaming(page) {
         if (item.streamWithSourcePage) {
             // 如果是流式页面，就绑定视频元素
             boundSelectors.add(item.videoSelector);
-            bindSourcePageStreaming(item.videoSelector, streamConfig, modesState);
+            bindSourcePageStreaming(item.videoSelector, streamConfig, modesState, howlStatus);
         }
         // 如果找到了匹配项就发消息
         updateActionBadge(page, item.id);

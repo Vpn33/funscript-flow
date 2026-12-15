@@ -215,29 +215,36 @@ let currentConfig = { ...DEFAULT_CONFIG };
 // 从Chrome存储加载配置
 async function loadConfig() {
     return new Promise((resolve) => {
-        chrome.storage.sync.get(['serverAddress', 'howlKey', 'howlEnabled', 'syncWithVideo'], (result) => {
-            // 统一使用serverAddress字段，并确保默认值为http://127.0.0.1
+        chrome.storage.local.get(['howl_config'], (result) => {
             const defaultConfig = DEFAULT_CONFIG;
-            // 合并配置，确保即使result中没有serverAddress，也会使用默认值
+
+            if (!result.howl_config) {
+                resolve({ ...defaultConfig });
+                return;
+            }
+
+            let config = { ...result.howl_config };
             let serverAddress = defaultConfig.serverAddress;
 
-            // 只在result.serverAddress有效时使用
-            if (result.serverAddress && typeof result.serverAddress === 'string' && !result.serverAddress.includes('undefined')) {
-                serverAddress = result.serverAddress;
+            if (config.serverAddress && typeof config.serverAddress === 'string' && !config.serverAddress.includes('undefined')) {
+                serverAddress = config.serverAddress;
+            }
+
+            if (!serverAddress || serverAddress.includes('undefined')) {
+                serverAddress = defaultConfig.serverAddress;
             }
 
             const mergedConfig = {
                 ...defaultConfig,
-                ...result,
-                // 确保使用有效或默认的serverAddress
+                ...config,
                 serverAddress: serverAddress
-            };
+            }
+
             resolve(mergedConfig);
         });
     });
 }
 
-// 保存配置到Chrome存储
 async function saveConfig(config) {
     return new Promise((resolve) => {
         // 验证并修正serverAddress
@@ -246,8 +253,14 @@ async function saveConfig(config) {
             serverAddress = config.serverAddress;
         }
 
-        // 保存有效配置
-        chrome.storage.sync.set({ ...config, serverAddress: serverAddress }, () => {
+        // 创建 howl_config 对象，包含所有 Howl 配置
+        const howlConfig = {
+            ...config,
+            serverAddress: serverAddress
+        };
+        
+        // 保存到 local storage
+        chrome.storage.local.set({ howl_config: howlConfig }, () => {
             resolve(true);
         });
     });

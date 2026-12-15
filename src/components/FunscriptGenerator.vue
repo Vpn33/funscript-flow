@@ -147,8 +147,8 @@
                             <div class="setting-item">
                                 <div class="setting-row">
                                     <span>A 通道强度:</span>
-                                    <span class="slider-value">{{ formatPower(howlStatus.options.power_a) }}</span>
-                                    <span>/{{ howlStatus.options.power_a_limit }}</span>
+                                    <span><span class="slider-value">{{ formatPower(howlStatus.options.power_a)
+                                            }}</span> / {{ howlStatus.options.power_a_limit }}</span>
                                 </div>
                                 <input type="range" min="0" :max="howlStatus.options.power_a_limit"
                                     v-model.number="howlStatus.options.power_a"
@@ -158,8 +158,8 @@
                             <div class="setting-item">
                                 <div class="setting-row">
                                     <span>B 通道强度:</span>
-                                    <span class="slider-value">{{ formatPower(howlStatus.options.power_b) }}</span>
-                                    <span>/{{ howlStatus.options.power_b_limit }}</span>
+                                    <span><span class="slider-value">{{ formatPower(howlStatus.options.power_b)
+                                            }}</span> / {{ howlStatus.options.power_b_limit }}</span>
                                 </div>
                                 <input type="range" min="0" :max="howlStatus.options.power_b_limit"
                                     v-model.number="howlStatus.options.power_b"
@@ -172,6 +172,10 @@
                             <span
                                 :class="{ 'status-playing': howlStatus.player.playing, 'status-paused': !howlStatus.player.playing }">{{
                                     howlStatus.player.playing ? '播放中' : '已暂停' }}</span>
+                            <button class="btn btn-small" @click="toggleHowlPlayer"
+                                :title="howlStatus.player.playing ? '暂停' : '开始播放'">
+                                {{ howlStatus.player.playing ? '⏸' : '▶' }}
+                            </button>
                         </div>
 
                         <div class="status-row">
@@ -2136,10 +2140,24 @@ function refreshHowlStatus() {
     });
 }
 
-function updateChannelPower(channel, value) {
+function toggleHowlPlayer() {
     if (typeof chrome === 'undefined' || !chrome.runtime) return;
 
-    const payload = {};
+    let api = '/start_player';
+    if (howlStatus.player.playing) {
+        api = '/stop_player';
+    }
+    callHowlApiFromPage(api, {}).then(status => {
+        if (status) {
+            Object.assign(howlStatus, status);
+            addLog(howlStatus.player.playing ? 'Howl 已暂停' : 'Howl 已播放');
+        }
+    }).catch(error => {
+        addLog('设置Howl 播放状态失败：' + error.message, 'warn');
+    });
+}
+
+function updateChannelPower(channel, value) {
     if (channel === 0) payload.power_a = value;
     else payload.power_b = value;
 
@@ -2216,8 +2234,6 @@ const howlStatus = reactive({
         duration: 0
     }
 })
-const channelAValue = ref(howlStatus.options.power_a)
-const channelBValue = ref(howlStatus.options.power_b)
 
 function howlSyncReady() {
     return !!(

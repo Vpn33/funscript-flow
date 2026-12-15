@@ -30,6 +30,8 @@ function clampNumber(value, min, max) {
  * @param {() => void} options.onModeSave 覆盖保存当前模式（可选）
  * @param {(name: string) => void} options.onModeSaveAs 另存为新模式（可选）
  * @param {() => void} options.onModeDelete 删除当前模式（可选）
+ * @param {object} options.howlStatus Howl 状态（可选）
+ * @param {(status: object) => void|Promise<void>} options.onHowlChange Howl 状态变化回调（可选）
  */
 export function createStreamPanel({
     config,
@@ -45,6 +47,8 @@ export function createStreamPanel({
     onModeSave,
     onModeSaveAs,
     onModeDelete,
+    howlStatus,
+    onHowlChange
 }) {
     const existing = document.getElementById(HOST_ID)
     if (existing) existing.remove()
@@ -229,6 +233,9 @@ export function createStreamPanel({
             .hint { color: #666; font-size: 11px; text-align: right; }
             .right-tools { font-weight: 1000; font-size: large;}
             .right-tools:hover { color: #fd0000ff; }
+            .howl-header { display: flex; flex-direction: column;}
+            .howl-status { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+            .howl-status-item { display: flex; flex-direction: row;align-items: center; gap: 10px; }
     `
 
     shadow.innerHTML = `
@@ -240,6 +247,38 @@ export function createStreamPanel({
                 <button class="icon-btn retry-btn" data-act="retry" title="重试光流" style="display:none">↻</button>
                 <button class="icon-btn right-tools" data-act="min" title="收起">—</button>
                 <button class="icon-btn right-tools" data-act="close" title="关闭">×</button>
+            </div>
+            <div class="header">
+                <div class="howl-header">
+                    <span class="title">Howl</span>
+                    <span class="status">${howlStatus.connected ? '已连接' : '未连接'}</span>
+                </div>
+                <div class="howl-status">
+                    <div class="howl-status-item">
+                        <div class="">
+                            <label>A:</label>
+                        </div>
+                        <input type="range" min="0" max="${howlStatus.options.power_a_limit}" step="1"
+                            value="${howlStatus.options.power_a}" data-howl="options.power_a" />
+                          <span class="value" data-value="options.power_a">${howlStatus.options.power_a}</span> / ${howlStatus.options.power_a_limit}
+                    </div>
+                    <div class="howl-status-item">
+                        <div class="">
+                            <label>B:</label>
+                        </div>
+                        <input type="range" min="0" max="${howlStatus.options.power_b_limit}" step="1"
+                            value="${howlStatus.options.power_b}" data-howl="options.power_b" />
+                          <span class="value" data-value="options.power_b">${howlStatus.options.power_b}</span> / ${howlStatus.options.power_b_limit}
+                    </div>
+                    <div class="howl-status-item">
+                        <label class="check"><input type="checkbox" data-howl="options.mute" ${howlStatus.options.mute ? 'checked' : ''} />静音</label>
+                        <label class="check"><input type="checkbox" data-howl="options.auto_increase" ${howlStatus.options.auto_power ? 'checked' : ''} />自动增加功率</label>
+                        <label class="check"><input type="checkbox" data-howl="options.swap_channels" ${howlStatus.options.swap_channels ? 'checked' : ''}"/>交换通道</label>
+                    </div>
+                </div>
+                <div>
+                    <button class="icon-btn toggle-howl-btn" title="开始/停止">▶</button>
+                </div>
             </div>
             <div class="body">
                 <div class="row opacity-row" style="flex-direction: column; align-items: stretch; padding-bottom: 6px;">
@@ -404,6 +443,49 @@ export function createStreamPanel({
         input.addEventListener('change', () => {
             if (input.type === 'checkbox') return
             onLiveChange({ [input.dataset.live]: Number(input.value) })
+        })
+    })
+
+    // ===== howl配置参数 =====
+
+    shadow.querySelector('.toggle-howl-btn').addEventListener('click', () => {
+        let key = 'start_player';
+        if (howlStatus.player.playing === true) {
+            key = 'stop_player'
+            shadow.querySelector('.toggle-howl-btn').textContent = '▶'
+        } else {
+            key = 'start_player'
+            shadow.querySelector('.toggle-howl-btn').textContent = '⏸'
+        }
+        onHowlChange({ key })
+    })
+
+    shadow.querySelectorAll('[data-howl]').forEach((input) => {
+        const key = input.dataset.howl
+        input.addEventListener('input', () => {
+            if (input.type === 'checkbox') {
+                onHowlChange({ key, value: input.checked })
+                return
+            }
+            const value = Number(input.value)
+            const valueEl = shadow.querySelector(`[data-value="${key}"]`)
+            if (valueEl) valueEl.textContent = value
+            onHowlChange({ key, value });
+            // .then((response) => {
+            //     const valueEl = shadow.querySelector(`.howl-header .status`)
+            //     if (howlStatus.connected === true) {
+            //         valueEl.textContent = '已连接';
+            //     } else {
+            //         valueEl.textContent = '未连接';
+            //     }
+            //     console.log(howlStatus)
+            // }).catch((error) => {
+            //     input.value = 0;
+            // })
+        })
+        input.addEventListener('change', () => {
+            if (input.type === 'checkbox') return
+            onHowlChange({ key, value: Number(input.value) })
         })
     })
 
