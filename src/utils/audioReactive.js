@@ -139,7 +139,7 @@ export function computeAudioTargets(data, config) {
     // 关闭输入增益开关时按 1（不放大）计算
     const gain = config.audioGainEnabled === false
         ? 1
-        : clamp(Number(config.audioGain) || 1, 0.5, 4)
+        : clamp(Number(config.audioGain) || 0.5, 0.5, 4)
     const amplitude = clamp(data.amplitude * gain, 0, 1)
     const low = clamp(data.low * gain, 0, 1)
     const high = clamp(data.high * gain, 0, 1)
