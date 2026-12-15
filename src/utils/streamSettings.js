@@ -27,6 +27,8 @@ export const DEFAULT_STREAM_CONFIG = {
     audioFreqDepth: 0.25,
     audioGain: 0.5,
     audioSmoothing: 0.6,
+    // 悬浮面板透明度 (0.1-1)
+    opacity: 0.80,
 }
 
 // 修改后需要重建流式连接才生效的参数
