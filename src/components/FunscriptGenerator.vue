@@ -66,7 +66,7 @@
                     <div v-if="videoHeatmapVisible" class="video-heatmap">
                         <div class="video-heatmap-header">
                             <span class="video-heatmap-title" :title="videoHeatmapTitle">脚本热力图 · {{ videoHeatmapTitle
-                            }}</span>
+                                }}</span>
                             <button class="btn btn-small" @click="videoHeatmapVisible = false">隐藏</button>
                         </div>
                         <canvas ref="videoHeatmapCanvas" class="video-heatmap-canvas" width="800" height="90"></canvas>
@@ -125,6 +125,77 @@
                         </button>
                     </div>
                     <div v-else class="tip-text">未启用 Howl 服务。勾选“启用”以配置连接并推送脚本。</div>
+                </div>
+
+
+                <!-- Howl 设备状态监控 -->
+                <div class="card">
+                    <div class="card-header">
+                        <span>📊 Howl 设备状态</span>
+                        <button class="btn btn-small" @click="refreshHowlStatus" title="刷新状态">↻</button>
+                    </div>
+
+                    <div class="howl-status-container">
+                        <div class="status-row">
+                            <span class="status-label">设备状态:</span>
+                            <span
+                                :class="{ 'status-ok': howlStatus.connected, 'status-error': !howlStatus.connected }">{{
+                                    howlStatus.connected ? '已连接' : '未连接' }}</span>
+                        </div>
+
+                        <div class="setting-group" v-if="howlStatus.connected">
+                            <div class="setting-item">
+                                <div class="setting-row">
+                                    <span>A 通道强度:</span>
+                                    <span class="slider-value">{{ formatPower(howlStatus.options.power_a) }}</span>
+                                    <span>/{{ howlStatus.options.power_a_limit }}</span>
+                                </div>
+                                <input type="range" min="0" :max="howlStatus.options.power_a_limit"
+                                    v-model.number="howlStatus.options.power_a"
+                                    @input="updateChannelPower(0, howlStatus.options.power_a)" />
+                            </div>
+
+                            <div class="setting-item">
+                                <div class="setting-row">
+                                    <span>B 通道强度:</span>
+                                    <span class="slider-value">{{ formatPower(howlStatus.options.power_b) }}</span>
+                                    <span>/{{ howlStatus.options.power_b_limit }}</span>
+                                </div>
+                                <input type="range" min="0" :max="howlStatus.options.power_b_limit"
+                                    v-model.number="howlStatus.options.power_b"
+                                    @input="updateChannelPower(1, howlStatus.options.power_b)" />
+                            </div>
+                        </div>
+
+                        <div class="status-row" style="margin-top: 12px;">
+                            <span class="status-label">播放器:</span>
+                            <span
+                                :class="{ 'status-playing': howlStatus.player.playing, 'status-paused': !howlStatus.player.playing }">{{
+                                    howlStatus.player.playing ? '播放中' : '已暂停' }}</span>
+                        </div>
+
+                        <div class="status-row">
+                            <span class="status-label">当前播放:</span>
+                            <span>{{ howlStatus.player.title || '无' }}</span>
+                        </div>
+
+                        <div class="status-row" style="margin-top: 4px;">
+                            <span class="status-label">进度:</span>
+                            <span>{{ formatDuration(howlStatus.player.position) }} / {{
+                                formatDuration(howlStatus.player.duration) }}</span>
+                        </div>
+
+                        <div class="setting-group" style="margin-top: 12px;">
+                            <div class="checkbox-group">
+                                <label><input type="checkbox" v-model="howlStatus.options.mute"
+                                        @change="toggleMute" />静音</label>
+                                <label><input type="checkbox" v-model="howlStatus.options.auto_increase_power"
+                                        @change="toggleAutoIncrease" />自动增加功率</label>
+                                <label><input type="checkbox" v-model="howlStatus.options.swap_channels"
+                                        @change="toggleSwapChannels" />交换通道</label>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- 实时流式输出卡片 -->
@@ -194,7 +265,7 @@
                                     <label>{{ slider.label }}:</label>
                                     <span class="slider-value">{{
                                         Number(streamConfig[slider.key]).toFixed(slider.digits)
-                                    }}</span>
+                                        }}</span>
                                 </div>
                                 <input type="range" :min="slider.min" :max="slider.max" :step="slider.step"
                                     v-model.number="streamConfig[slider.key]" />
@@ -232,7 +303,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioVolumeDepth).toFixed(2)
-                                        }}</span>
+                                            }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioVolumeDepth" />
@@ -264,7 +335,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioPowerDepth).toFixed(2)
-                                        }}</span>
+                                            }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioPowerDepth" />
@@ -282,7 +353,7 @@
                                     <div class="setting-row">
                                         <span>调制深度</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioFreqDepth).toFixed(2)
-                                        }}</span>
+                                            }}</span>
                                     </div>
                                     <input type="range" min="0" max="1" step="0.01"
                                         v-model.number="streamConfig.audioFreqDepth" />
@@ -300,7 +371,7 @@
                                     <div class="setting-row">
                                         <span>增益值</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioGain).toFixed(1)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0.5" max="4" step="0.1"
                                         v-model.number="streamConfig.audioGain" />
@@ -315,7 +386,7 @@
                                     <div class="setting-row">
                                         <span>平滑值</span>
                                         <span class="slider-value">{{ Number(streamConfig.audioSmoothing).toFixed(2)
-                                            }}</span>
+                                        }}</span>
                                     </div>
                                     <input type="range" min="0" max="0.95" step="0.05"
                                         v-model.number="streamConfig.audioSmoothing" />
@@ -1436,6 +1507,19 @@ function addLog(msg, cls = '') {
     nextTick(() => { if (logContainer.value) logContainer.value.scrollTop = logContainer.value.scrollHeight })
 }
 
+// ================= 辅助函数 =================
+function formatPower(value) {
+    if (value === undefined || value === null) return '0';
+    return Math.round(value * 100) / 100;
+}
+
+function formatDuration(seconds) {
+    if (seconds === undefined || seconds === null || isNaN(seconds)) return '0:00';
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 function cleanupFlow() {
     if (flow) { try { flow.stopCapture() } catch (_) { } flow = null }
     isCapturing = false
@@ -2007,6 +2091,9 @@ function fetchHowlConfig() {
         chrome.runtime.sendMessage({ action: 'get_config' }, (response) => {
             if (response && response.success && response.data) {
                 Object.assign(howlConfig, response.data);
+                if (howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
+                    refreshHowlStatus();
+                }
             }
         });
     }
@@ -2027,10 +2114,110 @@ function saveHowlConfig() {
     }
 }
 
+// ================= Howl 状态监控函数 =================
+function refreshHowlStatus() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) {
+        addLog('请在扩展环境中刷新 Howl 状态', 'warn');
+        return;
+    }
+
+    callHowlApiFromPage('/status', {}).then(status => {
+        if (status) {
+            // 更新状态
+            howlStatus.connected = true;
+            Object.assign(howlStatus, status);
+        } else {
+            howlStatus.connected = false;
+            addLog('刷新 Howl 状态失败：' + (response?.error || '未知错误'), 'warn');
+        }
+    }).catch(error => {
+        howlStatus.connected = false;
+        addLog('刷新 Howl 状态失败：' + error.message, 'warn');
+    });
+}
+
+function updateChannelPower(channel, value) {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
+
+    const payload = {};
+    if (channel === 0) payload.power_a = value;
+    else payload.power_b = value;
+
+    callHowlApiFromPage('/set_power', payload).then(status => {
+        if (status) {
+            Object.assign(howlStatus, status);
+            // addLog(`已设置 ${channel === 0 ? 'A' : 'B'} 通道强度：${value}`);
+        }
+    }).catch(error => {
+        addLog('设置通道强度失败：' + error.message, 'warn');
+    });
+}
+
+function toggleMute() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
+
+    callHowlApiFromPage('/set_mute', { value: howlStatus.options.mute }).then(status => {
+        if (status) {
+            Object.assign(howlStatus, status);
+            addLog(howlStatus.options.mute ? '已静音设备' : '已取消静音');
+        }
+    }).catch(error => {
+        addLog('设置静音失败：' + error.message, 'warn');
+    });
+}
+
+function toggleAutoIncrease() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
+
+    callHowlApiFromPage('/set_auto_increase', { value: howlStatus.options.auto_increase_power }).then(status => {
+        if (status) {
+            Object.assign(howlStatus, status);
+            addLog(howlStatus.options.auto_increase_power ? '已启用自动增加功率' : '已禁用自动增加功率');
+        }
+    }).catch(error => {
+        addLog('设置自动增加功率失败：' + error.message, 'warn');
+    });
+}
+
+function toggleSwapChannels() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
+
+    callHowlApiFromPage('/set_swap_channels', { value: howlStatus.options.swap_channels }).then(status => {
+        if (status) {
+            Object.assign(howlStatus, status);
+            addLog(howlStatus.options.swap_channels ? '已交换通道' : '已取消交换通道');
+        }
+    }).catch(error => {
+        addLog('设置交换通道失败：' + error.message, 'warn');
+    });
+}
+
 // ================= 视频事件 → Howl 同步 =================
 const howlScriptPushed = ref(false)
 let howlSyncStarted = false
 let howlSyncErrorAt = 0
+
+// Howl 状态监控相关响应式数据
+const howlStatus = reactive({
+    connected: false,
+    options: {
+        power_a: 0,
+        power_b: 0,
+        power_a_limit: 100,
+        power_b_limit: 100,
+        mute: false,
+        auto_increase_power: false,
+        swap_channels: false
+    },
+    player: {
+        playing: false,
+        position: 0,
+        title: '',
+        duration: 0
+    }
+})
+const channelAValue = ref(howlStatus.options.power_a)
+const channelBValue = ref(howlStatus.options.power_b)
 
 function howlSyncReady() {
     return !!(
@@ -2146,6 +2333,10 @@ function callHowlApiFromPage(endpoint, data = {}) {
             if (!response || !response.success) {
                 reject(new Error((response && response.error) || '请求失败'))
                 return
+            }
+            // 如果是设置状态接口或者状态接口 都要刷新状态
+            if (endpoint === '/set_power' || endpoint === '/status') {
+                Object.assign(howlStatus, response.data)
             }
             resolve(response.data)
         })
@@ -3437,5 +3628,20 @@ input[type="range"]::-moz-range-thumb {
     color: #aaa;
     margin-top: 16px;
     padding-bottom: 16px;
+}
+
+/* ================= Howl 状态监控样式 ================= */
+.howl-status-container {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    padding: 6px 0;
 }
 </style>
