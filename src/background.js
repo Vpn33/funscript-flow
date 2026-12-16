@@ -216,7 +216,7 @@ let currentConfig = { ...DEFAULT_CONFIG };
 // 从Chrome存储加载配置
 async function loadConfig() {
     return new Promise((resolve) => {
-        chrome.storage.local.get(HOWL_CONFIG_STORAGE_KEY, (result) => {
+        chrome.storage.sync.get([HOWL_CONFIG_STORAGE_KEY], (result) => {
             const defaultConfig = DEFAULT_CONFIG;
 
             if (!result.howl_config) {
@@ -261,7 +261,7 @@ async function saveConfig(config) {
         };
 
         // 保存到 local storage
-        chrome.storage.local.set({ HOWL_CONFIG_STORAGE_KEY: howlConfig }, () => {
+        chrome.storage.sync.set({ [HOWL_CONFIG_STORAGE_KEY]: howlConfig }, () => {
             resolve(true);
         });
     });
