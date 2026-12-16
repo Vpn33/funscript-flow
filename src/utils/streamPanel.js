@@ -234,9 +234,11 @@ export function createStreamPanel({
             .hint { color: #666; font-size: 11px; text-align: right; }
             .right-tools { font-weight: 1000; font-size: large;}
             .right-tools:hover { color: #fd0000ff; }
-            .howl-header { display: flex; flex-direction: column;}
+            .howl-header { display: flex; flex-direction: column; gap: 4px;}
             .howl-status { display: flex; flex-direction: column; align-items: center; gap: 4px; }
             .howl-status-item { display: flex; flex-direction: row;align-items: center; gap: 10px; }
+            .btn-small {padding: 4px 10px; font-size: 12px;background: #333;color: #ddd;border: 1px solid #444;}
+        }
     `
 
     shadow.innerHTML = `
@@ -253,6 +255,7 @@ export function createStreamPanel({
                 <div class="howl-header">
                     <span class="title">Howl</span>
                     <span class="status">${howlStatus.connected ? '已连接' : '未连接'}</span>
+                    <button class="btn btn-small getstatus-howl-btn" title="刷新状态">↻</button>
                 </div>
                 <div class="howl-status">
                     <div class="howl-status-item">
@@ -539,6 +542,9 @@ export function createStreamPanel({
         onReset(next)
     }
     shadow.querySelector('.reset').addEventListener('click', resetPanel)
+    shadow.querySelector('.getstatus-howl-btn').addEventListener('click', () => {
+        getStatus();
+    })
 
     // ===== 模式选择 / 保存 / 另存为 / 删除 =====
     const modeSelect = shadow.querySelector('.mode-select')
@@ -679,5 +685,5 @@ export function createStreamPanel({
 
 
     document.documentElement.appendChild(host)
-    return { destroy, setConfig, setModes, startStatusTimer, stopStatusTimer }
+    return { destroy, setConfig, setModes, startStatusTimer, stopStatusTimer, initHowlStatus }
 }

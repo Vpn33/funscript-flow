@@ -374,8 +374,8 @@ class SourcePageStreamer {
     }
 
     // 参数整体重置后应用：实时参数立即生效，起始参数触发重建
-    applyConfig() {
-        if (!this.running) return;
+    applyConfig(force = false) {
+        if (!this.running && !force) return;
         const live = {};
         for (const key of STREAM_LIVE_KEYS) live[key] = this.config[key];
         this.setLiveOptions(live);
@@ -629,6 +629,7 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
                     } else {
                         howlStatus.connected = false;
                     }
+                    panel.initHowlStatus();
                 })
                 if (streamer && streamer.running) return '流式运行中';
                 if (!boundVideo) return '等待视频';
@@ -751,6 +752,7 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
         streamer = null;
 
         video.addEventListener('play', async () => {
+            if (streamer) streamer.applyConfig(true);
             getStreamer().start();
             panel.startStatusTimer();
         });
