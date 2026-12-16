@@ -618,6 +618,18 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
             modes: modesState.list,
             activeModeId: modesState.activeId,
             getStatus: () => {
+                // 每秒获取一次状态
+                callHowlApi('/status').then((response) => {
+                    if (response.success) {
+                        howlStatus.connected = true;
+                        Object.assign(howlStatus, response.data);
+                        if (howlStatus.player.playing === false) {
+                            panel.stopStatusTimer();
+                        }
+                    } else {
+                        howlStatus.connected = false;
+                    }
+                })
                 if (streamer && streamer.running) return '流式运行中';
                 if (!boundVideo) return '等待视频';
                 return boundVideo.paused ? '未播放' : '准备中';
@@ -695,6 +707,7 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
             },
             howlStatus,
             onHowlChange: async ({ key, value }) => {
+                // 处理悬浮组件中howl的checkbox和滑块请求howl接口
                 const attr = key.split('.')[1];
                 let api = '';
                 let payload = {};
@@ -731,21 +744,31 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
 
     const attach = (video) => {
         if (!video || video === boundVideo || boundSourceVideos.has(video)) return;
+        ensurePanel();
+
         boundSourceVideos.add(video);
         boundVideo = video;
         streamer = null;
 
-        video.addEventListener('play', () => getStreamer().start());
-        video.addEventListener('pause', () => { if (streamer) streamer.stop('视频已暂停'); });
-        video.addEventListener('ended', () => { if (streamer) streamer.stop('视频播放结束'); });
+        video.addEventListener('play', async () => {
+            getStreamer().start();
+            panel.startStatusTimer();
+        });
+        video.addEventListener('pause', () => {
+            if (streamer) streamer.stop('视频已暂停');
+        });
+        video.addEventListener('ended', () => {
+            if (streamer) streamer.stop('视频播放结束');
+        });
         video.addEventListener('seeked', () => {
             if (streamer && !video.paused) streamer.seek();
         });
 
         // 页面加载时视频可能已经在播放（自动播放）
-        if (!video.paused && !video.ended) getStreamer().start();
-
-        ensurePanel();
+        if (!video.paused && !video.ended) {
+            getStreamer().start();
+            panel.startStatusTimer();
+        }
     };
 
     const existing = document.querySelector(selector);
@@ -848,21 +871,25 @@ async function initSourcePageStreaming(page) {
         if (item.streamWithSourcePage) {
             // 如果是流式页面，就绑定视频元素
             boundSelectors.add(item.videoSelector);
-            const howlConfStore = await storageLocalGet(HOWL_CONFIG_STORAGE_KEY);
-            const howlConfig = howlConfStore[HOWL_CONFIG_STORAGE_KEY];
-            if (howlConfig && howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
-                const response = await callHowlApi('/status', {});
-                if (response.success === true) {
-                    howlStatus.connected = true;
-                }
-                Object.assign(howlStatus, response.data);
-            }
+            await getHowlStatus(howlStatus);
             bindSourcePageStreaming(item.videoSelector, streamConfig, modesState, howlStatus);
         }
         // 如果找到了匹配项就发消息
         updateActionBadge(page, item.id);
     }
 }
+
+const getHowlStatus = async (howlStatus) => {
+    const howlConfStore = await storageLocalGet(HOWL_CONFIG_STORAGE_KEY);
+    const howlConfig = howlConfStore[HOWL_CONFIG_STORAGE_KEY];
+    if (howlConfig && howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
+        const response = await callHowlApi('/status', {});
+        if (response.success === true) {
+            howlStatus.connected = true;
+        }
+        Object.assign(howlStatus, response.data);
+    }
+};
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initSourcePageStreaming, { once: true });

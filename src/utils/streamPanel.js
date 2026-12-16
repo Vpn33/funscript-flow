@@ -50,6 +50,7 @@ export function createStreamPanel({
     howlStatus,
     onHowlChange
 }) {
+    var statusTimer = null;
     const existing = document.getElementById(HOST_ID)
     if (existing) existing.remove()
 
@@ -272,7 +273,7 @@ export function createStreamPanel({
                     </div>
                     <div class="howl-status-item">
                         <label class="check"><input type="checkbox" data-howl="options.mute" ${howlStatus.options.mute ? 'checked' : ''} />静音</label>
-                        <label class="check"><input type="checkbox" data-howl="options.auto_increase" ${howlStatus.options.auto_power ? 'checked' : ''} />自动增加功率</label>
+                        <label class="check"><input type="checkbox" data-howl="options.auto_increase" ${howlStatus.options.auto_increase_power ? 'checked' : ''} />自动增加功率</label>
                         <label class="check"><input type="checkbox" data-howl="options.swap_channels" ${howlStatus.options.swap_channels ? 'checked' : ''}"/>交换通道</label>
                     </div>
                 </div>
@@ -472,23 +473,42 @@ export function createStreamPanel({
             if (valueEl) valueEl.textContent = value
             onHowlChange({ key, value })
                 .then((response) => {
-                    const valueEl = shadow.querySelector(`.howl-header .status`)
-                    if (howlStatus.connected === true) {
-                        valueEl.textContent = '已连接';
-                    } else {
-                        valueEl.textContent = '未连接';
-                    }
-                    if (howlStatus.player.playing === true) {
-                        shadow.querySelector('.toggle-howl-btn').textContent = '⏸'
-                    } else {
-                        shadow.querySelector('.toggle-howl-btn').textContent = '▶'
-                    }
+                    initHowlStatus();
                     // console.log(howlStatus)
                 }).catch((error) => {
                     input.value = 0;
                 })
         })
     })
+
+    const initHowlStatus = () => {
+        const valueEl = shadow.querySelector(`.howl-header .status`)
+        if (howlStatus.connected === true) {
+            valueEl.textContent = '已连接';
+        } else {
+            valueEl.textContent = '未连接';
+        }
+        if (howlStatus.player.playing === true) {
+            shadow.querySelector('.toggle-howl-btn').textContent = '⏸'
+        } else {
+            shadow.querySelector('.toggle-howl-btn').textContent = '▶'
+        }
+        const powerElA = shadow.querySelector('[data-howl="options.power_a"]')
+        const powerTextElA = shadow.querySelector(`[data-value="options.power_a"]`)
+        const powerElB = shadow.querySelector('[data-howl="options.power_b"]')
+        const powerTextElB = shadow.querySelector(`[data-value="options.power_b"]`)
+        if (powerElA) powerElA.value = howlStatus.options.power_a
+        if (powerElB) powerElB.value = howlStatus.options.power_b
+        if (powerTextElA) powerTextElA.textContent = howlStatus.options.power_a
+        if (powerTextElB) powerTextElB.textContent = howlStatus.options.power_b
+        const muteEl = shadow.querySelector('[data-howl="options.mute"]')
+        if (muteEl) muteEl.checked = howlStatus.options.mute
+        const autoIncreaseEl = shadow.querySelector('[data-howl="options.auto_increase"]')
+        if (autoIncreaseEl) autoIncreaseEl.checked = howlStatus.options.auto_increase_power
+        const swapChannelsEl = shadow.querySelector('[data-howl="options.swap_channels"]')
+        if (swapChannelsEl) swapChannelsEl.checked = howlStatus.options.swap_channels
+        // console.log(howlStatus)
+    }
 
     // ===== 重置为当前模式的默认值 =====
     const applyLiveValues = (next = {}) => {
@@ -637,12 +657,27 @@ export function createStreamPanel({
         // 收起时由 .panel.collapsed 样式隐藏该按钮
     }
 
-    const statusTimer = setInterval(() => {
-        try {
-            statusEl.textContent = getStatus() || ''
-        } catch (_) { }
-    }, 1000)
+    const stopStatusTimer = () => {
+        if (statusTimer) {
+            clearInterval(statusTimer)
+        }
+        statusTimer = null;
+    }
+
+    const startStatusTimer = () => {
+        if (statusTimer) {
+            stopStatusTimer()
+        }
+        // 每秒获取一次状态
+        statusTimer = setInterval(() => {
+            try {
+                statusEl.textContent = getStatus() || ''
+                initHowlStatus();
+            } catch (_) { }
+        }, 500)
+    }
+
 
     document.documentElement.appendChild(host)
-    return { destroy, setConfig, setModes }
+    return { destroy, setConfig, setModes, startStatusTimer, stopStatusTimer }
 }
