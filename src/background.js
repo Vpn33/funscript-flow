@@ -48,6 +48,31 @@ async function setActionBadge(enabled, tabId) {
 
 // 监听来自页面的消息，动态更新请求头规则
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // 共享存储：content / 扩展页面都通过后台使用 chrome.storage.sync 读写
+    // 移动端 content 脚本中的 chrome.storage.local 会静默失效，后台 sync 实测可用
+    if (message.type === 'shared-storage-get') {
+        const keys = Array.isArray(message.keys) ? message.keys : [message.keys];
+        chrome.storage.sync.get(keys, (result) => {
+            if (chrome.runtime.lastError) {
+                sendResponse({ success: false, error: chrome.runtime.lastError.message });
+                return;
+            }
+            sendResponse({ success: true, data: result || {} });
+        });
+        return true;
+    }
+
+    if (message.type === 'shared-storage-set') {
+        chrome.storage.sync.set(message.items || {}, () => {
+            if (chrome.runtime.lastError) {
+                sendResponse({ success: false, error: chrome.runtime.lastError.message });
+                return;
+            }
+            sendResponse({ success: true });
+        });
+        return true;
+    }
+
     // content script 通知更新当前标签页的徽标状态
     if (message.type === 'set-action-badge') {
         if (message.listenerId && message.listenerId != '') {

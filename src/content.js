@@ -142,9 +142,35 @@ const STREAM_LIVE_KEYS = [
     ...AUDIO_SYNC_LIVE_KEYS,
 ];
 
-// 已绑定的视频实例（用于把 chrome.storage 的变化同步到面板与合成器）
-const streamBindings = [];
 let persistConfigTimer = null;
+
+// 共享参数统一经由 background 使用 chrome.storage.sync 读写
+// （移动端 content 脚本里的 chrome.storage.local 不可靠，background 的 sync 实测可用）
+function storageSharedGet(keys) {
+    return new Promise((resolve) => {
+        try {
+            if (typeof chrome === 'undefined' || !chrome.runtime) { resolve({}); return; }
+            chrome.runtime.sendMessage(
+                { type: 'shared-storage-get', keys: Array.isArray(keys) ? keys : [keys] },
+                (response) => {
+                    if (chrome.runtime.lastError) { resolve({}); return; }
+                    resolve(response && response.success ? (response.data || {}) : {});
+                }
+            );
+        } catch (error) {
+            resolve({});
+        }
+    });
+}
+
+function storageSharedSet(items) {
+    try {
+        if (typeof chrome === 'undefined' || !chrome.runtime) return;
+        chrome.runtime.sendMessage({ type: 'shared-storage-set', items }, () => {
+            void chrome.runtime.lastError;
+        });
+    } catch (_) { }
+}
 
 function snapshotStreamConfig(config) {
     const snapshot = {};
@@ -152,49 +178,24 @@ function snapshotStreamConfig(config) {
     return snapshot;
 }
 
-// 面板调整参数后写回存储（防抖），与扩展页面双向同步
+// 面板调整参数后写回存储（防抖）；不做实时监听同步，刷新页面后读取同一份值
 function persistStreamConfig(config) {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
     clearTimeout(persistConfigTimer);
     persistConfigTimer = setTimeout(() => {
-        try {
-            chrome.storage.local.set({ [STREAM_CONFIG_STORAGE_KEY]: snapshotStreamConfig(config) }, () => {
-                void chrome.runtime.lastError;
-            });
-        } catch (_) { }
-    }, 300);
+        storageSharedSet({ [STREAM_CONFIG_STORAGE_KEY]: snapshotStreamConfig(config) });
+    }, 800);
 }
 
 // 只持久化自定义模式（内置模式不落盘）
 function saveCustomStreamModes(modesState) {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
     const custom = modesState.list
         .filter((mode) => !mode.builtin)
         .map((mode) => ({ id: mode.id, name: mode.name, config: snapshotStreamConfig(mode.config) }));
-    try {
-        chrome.storage.local.set({ [STREAM_MODES_STORAGE_KEY]: custom }, () => {
-            void chrome.runtime.lastError;
-        });
-    } catch (_) { }
+    storageSharedSet({ [STREAM_MODES_STORAGE_KEY]: custom });
 }
 
 function saveActiveStreamMode(modesState) {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
-    try {
-        chrome.storage.local.set({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: modesState.activeId }, () => {
-            void chrome.runtime.lastError;
-        });
-    } catch (_) { }
-}
-
-function storageLocalGet(keys) {
-    return new Promise((resolve) => {
-        try {
-            chrome.storage.local.get(keys, (result) => resolve(result || {}));
-        } catch (error) {
-            resolve({});
-        }
-    });
+    storageSharedSet({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: modesState.activeId });
 }
 
 function sendToBackground(message) {
@@ -735,14 +736,6 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
         });
     };
 
-    // 供 chrome.storage 变更时同步
-    streamBindings.push({
-        applyRemoteConfig: (next) => applyConfigValues(next, '配置同步'),
-        refreshModes: () => {
-            if (panel) panel.setModes(modesState.list, modesState.activeId);
-        },
-    });
-
     const attach = (video) => {
         if (!video || video === boundVideo || boundSourceVideos.has(video)) return;
         ensurePanel();
@@ -791,13 +784,13 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
 }
 
 async function initSourcePageStreaming(page) {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+    if (typeof chrome === 'undefined' || !chrome.runtime) return;
 
     const [listenerStore, streamStore, modesStore, activeStore] = await Promise.all([
-        storageLocalGet(LISTENER_STORAGE_KEY),
-        storageLocalGet(STREAM_CONFIG_STORAGE_KEY),
-        storageLocalGet(STREAM_MODES_STORAGE_KEY),
-        storageLocalGet(STREAM_ACTIVE_MODE_STORAGE_KEY),
+        storageSharedGet(LISTENER_STORAGE_KEY),
+        storageSharedGet(STREAM_CONFIG_STORAGE_KEY),
+        storageSharedGet(STREAM_MODES_STORAGE_KEY),
+        storageSharedGet(STREAM_ACTIVE_MODE_STORAGE_KEY),
     ]);
 
     // 监听器是数组；兼容旧版单条规则对象，以及数组被序列化成 {0:..,1:..} 的情况
@@ -841,27 +834,6 @@ async function initSourcePageStreaming(page) {
         }
     };
 
-    // 监听扩展页面写入的配置 / 模式变化，实时同步到本页面
-    if (chrome.storage.onChanged && !initSourcePageStreaming.storageBound) {
-        initSourcePageStreaming.storageBound = true;
-        chrome.storage.onChanged.addListener((changes, areaName) => {
-            if (areaName !== 'local') return;
-            if (changes[STREAM_CONFIG_STORAGE_KEY]) {
-                const next = changes[STREAM_CONFIG_STORAGE_KEY].newValue;
-                for (const binding of streamBindings) binding.applyRemoteConfig(next);
-            }
-            if (changes[STREAM_MODES_STORAGE_KEY]) {
-                modesState.list = mergeStreamModes(changes[STREAM_MODES_STORAGE_KEY].newValue);
-                for (const binding of streamBindings) binding.refreshModes();
-            }
-            if (changes[STREAM_ACTIVE_MODE_STORAGE_KEY]) {
-                const nextId = changes[STREAM_ACTIVE_MODE_STORAGE_KEY].newValue;
-                if (nextId) modesState.activeId = nextId;
-                for (const binding of streamBindings) binding.refreshModes();
-            }
-        });
-    }
-
     const pageUrl = window.location.href;
     const boundSelectors = new Set();
 
@@ -882,7 +854,7 @@ async function initSourcePageStreaming(page) {
 }
 
 const getHowlStatus = async (howlStatus) => {
-    const howlConfStore = await storageLocalGet(HOWL_CONFIG_STORAGE_KEY);
+    const howlConfStore = await storageSharedGet(HOWL_CONFIG_STORAGE_KEY);
     const howlConfig = howlConfStore[HOWL_CONFIG_STORAGE_KEY];
     if (howlConfig && howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
         const response = await callHowlApi('/status', {});

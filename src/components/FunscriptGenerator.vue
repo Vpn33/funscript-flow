@@ -675,7 +675,36 @@ const VideoFlow =
     (oflowPkg.default && oflowPkg.default.VideoFlow) ||
     oflowPkg.default
 
-const CONFIG_STORAGE_KEY = 'funscript_generator_config_v3'
+const CONFIG_STORAGE_KEY = 'funscript_generator_config'
+
+// 共享参数统一经 background 使用 chrome.storage.sync 读写
+// （移动端 chrome.storage.local 会静默失效，background 的 sync 实测可用）
+function sharedStorageGet(keys) {
+    return new Promise((resolve) => {
+        if (typeof chrome === 'undefined' || !chrome.runtime) { resolve({}); return }
+        try {
+            chrome.runtime.sendMessage(
+                { type: 'shared-storage-get', keys: Array.isArray(keys) ? keys : [keys] },
+                (response) => {
+                    if (chrome.runtime.lastError) { resolve({}); return }
+                    resolve(response && response.success ? (response.data || {}) : {})
+                }
+            )
+        } catch (e) {
+            resolve({})
+        }
+    })
+}
+
+function sharedStorageSet(items) {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return
+    try {
+        chrome.runtime.sendMessage({ type: 'shared-storage-set', items }, () => {
+            void chrome.runtime.lastError
+        })
+    } catch (e) { }
+}
+
 const getInitialConfig = () => {
     const baseConfig = { ...DEFAULT_CONFIG, showAdvanced: true, balanceMode: 'mean', useRoi: false }
     try {
@@ -740,18 +769,12 @@ function persistStreamModes() {
         .filter((mode) => !mode.builtin)
         .map((mode) => ({ id: mode.id, name: mode.name, config: { ...mode.config } }))
     try { localStorage.setItem(STREAM_MODES_STORAGE_KEY, JSON.stringify(custom)) } catch (e) { }
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ [STREAM_MODES_STORAGE_KEY]: custom }, () => { void chrome.runtime.lastError })
-    }
+    sharedStorageSet({ [STREAM_MODES_STORAGE_KEY]: JSON.parse(JSON.stringify(custom)) })
 }
 
 function persistActiveStreamMode() {
     try { localStorage.setItem(STREAM_ACTIVE_MODE_STORAGE_KEY, activeStreamModeId.value) } catch (e) { }
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: activeStreamModeId.value }, () => {
-            void chrome.runtime.lastError
-        })
-    }
+    sharedStorageSet({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: activeStreamModeId.value })
 }
 
 // 选择模式后把参数替换为模式中的值
@@ -800,24 +823,6 @@ function deleteStreamMode() {
     persistStreamModes()
     persistActiveStreamMode()
     addLog(`模式「${mode.name}」已删除。`, 'good')
-}
-
-// 源网页悬浮面板修改参数时，同步回扩展页面
-function handleStreamStorageChange(changes, areaName) {
-    if (areaName !== 'local') return
-    if (changes[STREAM_MODES_STORAGE_KEY]) {
-        streamModes.value = mergeStreamModes(changes[STREAM_MODES_STORAGE_KEY].newValue)
-    }
-    if (changes[STREAM_ACTIVE_MODE_STORAGE_KEY]) {
-        const nextId = changes[STREAM_ACTIVE_MODE_STORAGE_KEY].newValue
-        if (nextId) activeStreamModeId.value = nextId
-    }
-    if (changes[STREAM_CONFIG_STORAGE_KEY]) {
-        const next = changes[STREAM_CONFIG_STORAGE_KEY].newValue || {}
-        for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) {
-            if (next[key] !== undefined && next[key] !== streamConfig[key]) streamConfig[key] = next[key]
-        }
-    }
 }
 
 function resetStreamConfig() {
@@ -1178,23 +1183,74 @@ function loadListenerConfig() {
             if (!Array.isArray(listeners.value) && listeners.value.url) listeners.value = [listeners.value]
         }
     } catch (e) { }
-    syncListenersToStorage()
-    checkCurrentPage()
 }
 
-// 同步到 chrome.storage.local，供各个网页的 content 脚本读取
+// 同步到共享存储，供各个网页的 content 脚本读取
 function syncListenersToStorage() {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return
     // 必须转成纯数组：响应式数组直接写入会被序列化成 {0:..,1:..} 的普通对象
     const plainListeners = JSON.parse(JSON.stringify(listeners.value || []))
-    chrome.storage.local.set({ [LISTENER_STORAGE_KEY]: plainListeners }, () => { void chrome.runtime.lastError })
+    sharedStorageSet({ [LISTENER_STORAGE_KEY]: plainListeners })
 }
 
+let streamConfigSyncTimer = null
+// 防抖写入，避免拖动滑块时高频写存储
 function syncStreamConfigToStorage() {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return
-    chrome.storage.local.set({
-        [STREAM_CONFIG_STORAGE_KEY]: { ...streamConfig },
-    }, () => { void chrome.runtime.lastError })
+    if (typeof chrome === 'undefined' || !chrome.runtime) return
+    clearTimeout(streamConfigSyncTimer)
+    streamConfigSyncTimer = setTimeout(() => {
+        const snapshot = {}
+        for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) snapshot[key] = streamConfig[key]
+        sharedStorageSet({ [STREAM_CONFIG_STORAGE_KEY]: snapshot })
+    }, 600)
+}
+
+// 启动时从共享存储读取参数；共享存储为空时把本页已有的 localStorage 配置写回
+async function initSharedStorage() {
+    const store = await sharedStorageGet([
+        STREAM_CONFIG_STORAGE_KEY,
+        STREAM_MODES_STORAGE_KEY,
+        STREAM_ACTIVE_MODE_STORAGE_KEY,
+        LISTENER_STORAGE_KEY,
+    ])
+
+    const savedConfig = store[STREAM_CONFIG_STORAGE_KEY]
+    if (savedConfig && typeof savedConfig === 'object') {
+        for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) {
+            if (savedConfig[key] !== undefined) streamConfig[key] = savedConfig[key]
+        }
+        try { localStorage.setItem(STREAM_CONFIG_STORAGE_KEY, JSON.stringify(streamConfig)) } catch (e) { }
+    } else {
+        const snapshot = {}
+        for (const key of Object.keys(DEFAULT_STREAM_CONFIG)) snapshot[key] = streamConfig[key]
+        sharedStorageSet({ [STREAM_CONFIG_STORAGE_KEY]: snapshot })
+    }
+
+    const savedModes = store[STREAM_MODES_STORAGE_KEY]
+    if (Array.isArray(savedModes)) {
+        streamModes.value = mergeStreamModes(savedModes)
+        try { localStorage.setItem(STREAM_MODES_STORAGE_KEY, JSON.stringify(savedModes)) } catch (e) { }
+    } else {
+        const custom = streamModes.value
+            .filter((mode) => !mode.builtin)
+            .map((mode) => ({ id: mode.id, name: mode.name, config: { ...mode.config } }))
+        sharedStorageSet({ [STREAM_MODES_STORAGE_KEY]: JSON.parse(JSON.stringify(custom)) })
+    }
+
+    const savedActive = store[STREAM_ACTIVE_MODE_STORAGE_KEY]
+    if (typeof savedActive === 'string' && savedActive) {
+        activeStreamModeId.value = savedActive
+        try { localStorage.setItem(STREAM_ACTIVE_MODE_STORAGE_KEY, savedActive) } catch (e) { }
+    } else {
+        sharedStorageSet({ [STREAM_ACTIVE_MODE_STORAGE_KEY]: activeStreamModeId.value })
+    }
+
+    const savedListeners = store[LISTENER_STORAGE_KEY]
+    if (Array.isArray(savedListeners)) {
+        listeners.value = savedListeners
+        try { localStorage.setItem(LISTENER_STORAGE_KEY, JSON.stringify(savedListeners)) } catch (e) { }
+    } else if (listeners.value && listeners.value.length) {
+        syncListenersToStorage()
+    }
 }
 
 function saveListenerConfig() { localStorage.setItem(LISTENER_STORAGE_KEY, JSON.stringify(listeners.value)); syncListenersToStorage() }
@@ -2053,17 +2109,8 @@ function finishAndSave() {
 
 onMounted(() => {
     loadLibrary(); loadListenerConfig(); fetchHowlConfig();
-    // 首次打开时把现有配置同步给 content 脚本
-    syncStreamConfigToStorage();
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        // 读取最新的模式列表与当前模式（可能由源网页悬浮面板写入）
-        chrome.storage.local.get([STREAM_MODES_STORAGE_KEY, STREAM_ACTIVE_MODE_STORAGE_KEY], (result) => {
-            if (chrome.runtime.lastError || !result) return
-            if (result[STREAM_MODES_STORAGE_KEY]) streamModes.value = mergeStreamModes(result[STREAM_MODES_STORAGE_KEY])
-            if (result[STREAM_ACTIVE_MODE_STORAGE_KEY]) activeStreamModeId.value = result[STREAM_ACTIVE_MODE_STORAGE_KEY]
-        })
-        chrome.storage.onChanged.addListener(handleStreamStorageChange)
-    }
+    // 启动时读取共享存储（不做实时监听同步，刷新后与源网页读到同一份参数）
+    initSharedStorage().then(() => checkCurrentPage());
     if (typeof chrome !== 'undefined' && chrome.runtime) {
         chrome.runtime.onMessage.addListener(handleRuntimeMessage)
         // 先注册监听，再读取缓存，处理“页面已打开但插件后打开”的场景
@@ -2077,7 +2124,6 @@ onBeforeUnmount(() => {
     cleanupFlow()
     if (currentUrl && currentUrl.startsWith('blob:')) URL.revokeObjectURL(currentUrl)
     if (typeof chrome !== 'undefined' && chrome.runtime) chrome.runtime.onMessage.removeListener(handleRuntimeMessage)
-    if (typeof chrome !== 'undefined' && chrome.storage) chrome.storage.onChanged.removeListener(handleStreamStorageChange)
 })
 
 // Howl 连接配置
