@@ -15,6 +15,7 @@ import {
     STREAM_CONFIG_STORAGE_KEY,
     STREAM_MODES_STORAGE_KEY,
     STREAM_ACTIVE_MODE_STORAGE_KEY,
+    HOWL_CONFIG_STORAGE_KEY,
     BUILTIN_STREAM_MODES,
     STREAM_CONFIG_KEYS,
     AUDIO_SYNC_LIVE_KEYS,
@@ -847,6 +848,15 @@ async function initSourcePageStreaming(page) {
         if (item.streamWithSourcePage) {
             // 如果是流式页面，就绑定视频元素
             boundSelectors.add(item.videoSelector);
+            const howlConfStore = await storageLocalGet(HOWL_CONFIG_STORAGE_KEY);
+            const howlConfig = howlConfStore[HOWL_CONFIG_STORAGE_KEY];
+            if (howlConfig && howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
+                const response = await callHowlApi('/status', {});
+                if (response.success === true) {
+                    howlStatus.connected = true;
+                }
+                Object.assign(howlStatus, response.data);
+            }
             bindSourcePageStreaming(item.videoSelector, streamConfig, modesState, howlStatus);
         }
         // 如果找到了匹配项就发消息

@@ -1,3 +1,4 @@
+import { HOWL_CONFIG_STORAGE_KEY } from './utils/streamSettings.js';
 chrome.action.onClicked.addListener(() => {
     const indexUrl = chrome.runtime.getURL('index.html');
 
@@ -215,7 +216,7 @@ let currentConfig = { ...DEFAULT_CONFIG };
 // 从Chrome存储加载配置
 async function loadConfig() {
     return new Promise((resolve) => {
-        chrome.storage.local.get(['howl_config'], (result) => {
+        chrome.storage.local.get(HOWL_CONFIG_STORAGE_KEY, (result) => {
             const defaultConfig = DEFAULT_CONFIG;
 
             if (!result.howl_config) {
@@ -258,9 +259,9 @@ async function saveConfig(config) {
             ...config,
             serverAddress: serverAddress
         };
-        
+
         // 保存到 local storage
-        chrome.storage.local.set({ howl_config: howlConfig }, () => {
+        chrome.storage.local.set({ HOWL_CONFIG_STORAGE_KEY: howlConfig }, () => {
             resolve(true);
         });
     });

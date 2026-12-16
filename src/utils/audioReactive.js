@@ -236,6 +236,7 @@ export class AudioPowerController {
     update(ratios, depth, smoothingConfig = 0.5) {
         if (!this.ready || !this.limits || !this.base) return
 
+
         // 安全初始化
         if (!this.smooth) this.smooth = { a: this.base.a, b: this.base.b }
         if (!this.lastSent) this.lastSent = { a: -1, b: -1 }
@@ -243,6 +244,8 @@ export class AudioPowerController {
         if (!this.lastTickAt) this.lastTickAt = performance.now()
 
         const now = performance.now()
+        // 节流：限制更新频率为 60Hz（每帧一次），避免高频调用导致性能问题
+        if (now - this.lastTickAt < 16) return
         const dt = this.lastTickAt ? Math.min(now - this.lastTickAt, 500) : 16
         this.lastTickAt = now
 

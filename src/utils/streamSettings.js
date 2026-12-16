@@ -40,6 +40,8 @@ export const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1'
 export const STREAM_MODES_STORAGE_KEY = 'funscript_stream_modes_v1'
 // 当前选中的模式 id
 export const STREAM_ACTIVE_MODE_STORAGE_KEY = 'funscript_stream_active_mode_v1'
+// Howl配置信息
+export const HOWL_CONFIG_STORAGE_KEY = 'howl_config'
 
 // 流式配置包含的全部参数键
 export const STREAM_CONFIG_KEYS = Object.keys(DEFAULT_STREAM_CONFIG)

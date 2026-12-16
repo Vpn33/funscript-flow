@@ -470,22 +470,23 @@ export function createStreamPanel({
             const value = Number(input.value)
             const valueEl = shadow.querySelector(`[data-value="${key}"]`)
             if (valueEl) valueEl.textContent = value
-            onHowlChange({ key, value });
-            // .then((response) => {
-            //     const valueEl = shadow.querySelector(`.howl-header .status`)
-            //     if (howlStatus.connected === true) {
-            //         valueEl.textContent = '已连接';
-            //     } else {
-            //         valueEl.textContent = '未连接';
-            //     }
-            //     console.log(howlStatus)
-            // }).catch((error) => {
-            //     input.value = 0;
-            // })
-        })
-        input.addEventListener('change', () => {
-            if (input.type === 'checkbox') return
-            onHowlChange({ key, value: Number(input.value) })
+            onHowlChange({ key, value })
+                .then((response) => {
+                    const valueEl = shadow.querySelector(`.howl-header .status`)
+                    if (howlStatus.connected === true) {
+                        valueEl.textContent = '已连接';
+                    } else {
+                        valueEl.textContent = '未连接';
+                    }
+                    if (howlStatus.player.playing === true) {
+                        shadow.querySelector('.toggle-howl-btn').textContent = '⏸'
+                    } else {
+                        shadow.querySelector('.toggle-howl-btn').textContent = '▶'
+                    }
+                    // console.log(howlStatus)
+                }).catch((error) => {
+                    input.value = 0;
+                })
         })
     })
 
