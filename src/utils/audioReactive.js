@@ -4,7 +4,7 @@
 //  3) Howl 设备的电源强度 power_a / power_b
 //
 // 分析部分基于 audioMotion-analyzer（Web Audio + AnalyserNode），
-// 只使用其数据接口（getEnergy / getBars），不渲染任何画面。
+// 使用其数据接口（getEnergy / getBars），传入 canvas 时同时绘制频谱带。
 
 import AudioMotionAnalyzer from 'audiomotion-analyzer'
 
@@ -35,24 +35,82 @@ export class AudioReactiveAnalyzer {
 
     /**
      * @param {HTMLMediaElement} mediaElement 视频元素
-     * @param {{ connectSpeakers?: boolean }} options
+     * @param {{ connectSpeakers?: boolean, canvas?: HTMLCanvasElement }} options
      *        connectSpeakers=false 时不连扬声器（扩展页面本来静音，安全）；
-     *        connectSpeakers=true 时保持原网页声音可听（源网页悬浮面板使用）。
+     *        connectSpeakers=true 时保持原网页声音可听（源网页悬浮面板使用）；
+     *        canvas 传入时用默认参数在该 canvas 上绘制频谱，不传则不渲染画面。
      */
-    attach(mediaElement, { connectSpeakers = false } = {}) {
+    attach(mediaElement, { connectSpeakers = true, canvas = null } = {}) {
         if (this.analyzer) return this.analyzer
         if (!mediaElement) throw new Error('未找到视频元素')
 
-        this.analyzer = new AudioMotionAnalyzer({
+        const options = {
+            "alphaBars": false,
+            "ansiBands": false,
+            "barSpace": 0.4,
+            "bgAlpha": 0.7,
+            "channelLayout": "single",
+            "colorMode": "gradient",
+            "fadePeaks": false,
+            "fftSize": 8192,
+            "fillAlpha": 1,
+            "frequencyScale": "bark",
+            "gradient": "classic",
+            "gravity": 3.8,
+            "ledBars": true,
+            "linearAmplitude": true,
+            "linearBoost": 1.6,
+            "lineWidth": 0,
+            "loRes": false,
+            "lumiBars": false,
+            "maxDecibels": -25,
+            "maxFPS": 0,
+            "minDecibels": -85,
+            "mirror": 0,
+            "mode": 6,
+            "noteLabels": false,
+            "outlineBars": false,
+            "overlay": false,
+            "peakFadeTime": 750,
+            "peakHoldTime": 500,
+            "peakLine": false,
+            "radial": false,
+            "radialInvert": false,
+            "radius": 0.3,
+            "reflexAlpha": 0.25,
+            "reflexBright": 1,
+            "reflexFit": true,
+            "reflexRatio": 0.1,
+            "roundBars": false,
+            "showBgColor": true,
+            "showFPS": false,
+            "showPeaks": true,
+            "showScaleX": true,
+            "showScaleY": false,
+            "smoothing": 0.5,
+            "spinSpeed": 0,
+            "splitGradient": false,
+            "trueLeds": false,
+            "volume": 1,
+            "weightingFilter": "D"
+        };
+
+        Object.assign(options, {
             source: mediaElement,
             connectSpeakers,
-            useCanvas: false,
+            useCanvas: !!canvas,
             start: true,
-            fftSize: 2048,
-            smoothing: 0.6,
             minFreq: AUDIO_MIN_FREQ,
             maxFreq: AUDIO_MAX_FREQ,
-        })
+        });
+
+        if (canvas) {
+            options.canvas = canvas
+            options.showScaleX = false
+            options.showScaleY = false
+        }
+
+        this.analyzer = new AudioMotionAnalyzer(options)
         this.media = mediaElement
 
         try {

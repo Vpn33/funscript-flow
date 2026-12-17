@@ -14,7 +14,7 @@
                 <div class="card">
                     <div class="video-wrapper" ref="videoWrapperRef">
                         <video ref="videoRef" class="preview"
-                            :controls="phase === 'idle' || phase === 'ready' || phase === 'done'" muted playsinline
+                            :controls="phase === 'idle' || phase === 'ready' || phase === 'done'" playsinline
                             crossorigin="anonymous" @loadedmetadata="onLoadedMetadata" @ended="handleEnded"
                             @pause="handlePause" @playing="handlePlaying" @waiting="handleWaiting" @play="handlePlay"
                             @seeked="handleSeeked" @canplay="handleCanPlay" />
@@ -28,6 +28,12 @@
                         <div v-if="!videoLoaded" class="video-placeholder">
                             请选择本地文件或从右侧网页监听器抓取视频
                         </div>
+                    </div>
+
+                    <!-- 音频频谱带 -->
+                    <div v-show="streamConfig.audioSyncEnabled && streamConfig.audioSpectrumEnabled"
+                        class="video-spectrum">
+                        <canvas ref="spectrumCanvasRef"></canvas>
                     </div>
 
                     <!-- 进度区域 -->
@@ -396,6 +402,13 @@
                                         v-model.number="streamConfig.audioSmoothing" />
                                     <div class="tip-text" v-html="getSliderTip('audioSmoothing')"></div>
                                 </template>
+                            </div>
+
+                            <div class="audio-param">
+                                <label>
+                                    <input type="checkbox" v-model="streamConfig.audioSpectrumEnabled" />
+                                    显示频谱带
+                                </label>
                             </div>
 
                             <div class="tip-text">
@@ -905,7 +918,7 @@ async function enableAudioSync() {
     if (!audioAnalyzer) {
         try {
             const analyzer = new AudioReactiveAnalyzer()
-            analyzer.attach(video, { connectSpeakers: false })
+            analyzer.attach(video, { connectSpeakers: true, canvas: spectrumCanvasRef.value })
             analyzer.setSmoothing(effectiveSmoothing(streamConfig))
             audioAnalyzer = analyzer
             addLog('音频同步已启用，开始分析视频音频。', 'good')
@@ -1496,6 +1509,7 @@ function applyNetworkVideo(src, title) {
 
 const videoRef = ref(null)
 const videoWrapperRef = ref(null)
+const spectrumCanvasRef = ref(null)
 const canvasRef = ref(null)
 const logContainer = ref(null)
 const status = ref('')
@@ -3018,6 +3032,22 @@ input[type="range"]::-moz-range-thumb {
     max-height: 600px;
     object-fit: contain;
     display: block;
+}
+
+.video-spectrum {
+    width: 100%;
+    height: 80px;
+    margin-top: 8px;
+    background: #000;
+    border: 1px solid #333;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.video-spectrum canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
 }
 
 .video-placeholder {

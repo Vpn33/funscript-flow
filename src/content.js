@@ -260,6 +260,7 @@ class SourcePageStreamer {
         this.running = false;
         // 音频同步
         this.audio = null;
+        this.spectrum = null;
         this.audioGestureHandler = null;
         this.power = new AudioPowerController({
             callApi: async (endpoint, data) => {
@@ -354,6 +355,7 @@ class SourcePageStreamer {
             if (partial.audioSyncEnabled && this.config.audioSyncEnabled) this.ensureAudio();
             else if (!partial.audioSyncEnabled) this.disableAudio();
         }
+        if ('audioSpectrumEnabled' in partial || 'audioSyncEnabled' in partial) this.updateSpectrumVisibility();
         if (('audioSmoothing' in partial || 'audioSmoothingEnabled' in partial) && this.audio) {
             this.audio.setSmoothing(effectiveSmoothing(this.config));
         }
@@ -384,12 +386,68 @@ class SourcePageStreamer {
     }
 
     // ===== 音频同步 =====
+    // 在 video 元素下方插入与 video 同宽的频谱带（Shadow DOM 隔离网页样式）
+    ensureSpectrum() {
+        if (this.spectrum) return this.spectrum;
+        const video = this.video;
+        if (!video || !video.parentElement) return null;
+
+        const host = document.createElement('div');
+        host.id = 'funscript-flow-spectrum';
+        host.style.display = 'block';
+        host.style.height = '80px';
+        host.style.margin = '4px auto 0';
+        host.style.boxSizing = 'border-box';
+
+        const shadow = host.attachShadow({ mode: 'open' });
+        const wrap = document.createElement('div');
+        wrap.style.width = '100%';
+        wrap.style.height = '100%';
+        wrap.style.background = '#000';
+        wrap.style.borderRadius = '6px';
+        wrap.style.overflow = 'hidden';
+        const canvas = document.createElement('canvas');
+        wrap.appendChild(canvas);
+        shadow.appendChild(wrap);
+
+        const syncWidth = () => {
+            const width = video.getBoundingClientRect().width;
+            if (width > 0) host.style.width = `${Math.round(width)}px`;
+        };
+        syncWidth();
+
+        video.insertAdjacentElement('afterend', host);
+
+        let observer = null;
+        if (window.ResizeObserver) {
+            observer = new ResizeObserver(syncWidth);
+            observer.observe(video);
+        }
+        window.addEventListener('resize', syncWidth);
+
+        this.spectrum = { host, canvas, syncWidth, observer };
+        this.updateSpectrumVisibility();
+        return this.spectrum;
+    }
+
+    setSpectrumVisible(visible) {
+        if (!this.spectrum) return;
+        this.spectrum.host.style.display = visible ? 'block' : 'none';
+    }
+
+    updateSpectrumVisibility() {
+        if (!this.spectrum) return;
+        const visible = !!(this.config.audioSyncEnabled && this.config.audioSpectrumEnabled && this.audio);
+        this.setSpectrumVisible(visible);
+    }
+
     // 源网页里音频必须保持在声卡上可听；等待用户手势后再接入，避免 AudioContext 挂起导致视频没声音
     ensureAudio() {
         if (!this.config.audioSyncEnabled) return;
         if (this.audio) {
             this.audio.start();
             this.audio.setSmoothing(effectiveSmoothing(this.config));
+            this.updateSpectrumVisibility();
             return;
         }
 
@@ -410,10 +468,12 @@ class SourcePageStreamer {
         }
 
         try {
+            const spectrum = this.ensureSpectrum();
             const analyzer = new AudioReactiveAnalyzer();
-            analyzer.attach(this.video, { connectSpeakers: true });
+            analyzer.attach(this.video, { connectSpeakers: true, canvas: spectrum ? spectrum.canvas : null });
             analyzer.setSmoothing(effectiveSmoothing(this.config));
             this.audio = analyzer;
+            this.updateSpectrumVisibility();
             console.log('FunScript Flow: 音频同步已启用。');
             if (this.config.audioPowerEnabled) this.power.prepare(this.config.audioPowerFromZero);
         } catch (error) {
@@ -426,6 +486,7 @@ class SourcePageStreamer {
         if (this.processor) this.processor.setModulation({ volume: null, freqBias: 0 });
         this.power.restore();
         if (this.audio) this.audio.stop();
+        this.setSpectrumVisible(false);
         if (this.audioGestureHandler) {
             window.removeEventListener('pointerdown', this.audioGestureHandler, true);
             window.removeEventListener('keydown', this.audioGestureHandler, true);

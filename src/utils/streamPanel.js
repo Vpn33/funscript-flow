@@ -319,6 +319,7 @@ export function createStreamPanel({
                         🎵 音频同步
                     </label>
                     <div class="audio-body" style="${config.audioSyncEnabled ? '' : 'display:none'}">
+                        <label class="check"><input type="checkbox" data-live="audioSpectrumEnabled" ${config.audioSpectrumEnabled ? 'checked' : ''} /> 显示频谱带</label>
                         <label class="check"><input type="checkbox" data-live="audioVolumeEnabled" ${config.audioVolumeEnabled ? 'checked' : ''} /> 振幅 → 音量</label>
                         ${audioSlider('audioVolumeDepth')}
                         <label class="check"><input type="checkbox" data-live="audioPowerEnabled" ${config.audioPowerEnabled ? 'checked' : ''} /> 振幅 → 电源强度</label>

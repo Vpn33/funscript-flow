@@ -14,6 +14,8 @@ export const DEFAULT_STREAM_CONFIG = {
     positionalEffectStrength: 0.5,
     // ===== 音频同步（默认关闭，关闭时不会影响任何原有逻辑） =====
     audioSyncEnabled: false,
+    // 视频下方显示频谱带
+    audioSpectrumEnabled: true,
     audioVolumeEnabled: true,
     audioGainEnabled: true,
     audioSmoothingEnabled: true,
@@ -249,6 +251,7 @@ export const AUDIO_SYNC_SLIDERS = [
 // 直接修改即生效的音频参数键（无需重建流式连接）
 export const AUDIO_SYNC_LIVE_KEYS = [
     'audioSyncEnabled',
+    'audioSpectrumEnabled',
     'audioVolumeEnabled',
     'audioGainEnabled',
     'audioSmoothingEnabled',
