@@ -624,9 +624,6 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
                     if (response.success) {
                         howlStatus.connected = true;
                         Object.assign(howlStatus, response.data);
-                        if (howlStatus.player.playing === false) {
-                            panel.stopStatusTimer();
-                        }
                     } else {
                         howlStatus.connected = false;
                     }
@@ -751,9 +748,11 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
         });
         video.addEventListener('pause', () => {
             if (streamer) streamer.stop('视频已暂停');
+            panel.stopStatusTimer();
         });
         video.addEventListener('ended', () => {
             if (streamer) streamer.stop('视频播放结束');
+            panel.stopStatusTimer();
         });
         video.addEventListener('seeked', () => {
             if (streamer && !video.paused) streamer.seek();

@@ -35,11 +35,11 @@ export const DEFAULT_STREAM_CONFIG = {
 export const STREAM_START_KEYS = ['pulseRateHz', 'bufferSize', 'interpolate']
 
 // 流式配置的持久化键（扩展页面与源网页共用）
-export const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config_v1'
+export const STREAM_CONFIG_STORAGE_KEY = 'funscript_stream_config'
 // 自定义模式列表（内置模式不写入存储）
-export const STREAM_MODES_STORAGE_KEY = 'funscript_stream_modes_v1'
+export const STREAM_MODES_STORAGE_KEY = 'funscript_stream_modes'
 // 当前选中的模式 id
-export const STREAM_ACTIVE_MODE_STORAGE_KEY = 'funscript_stream_active_mode_v1'
+export const STREAM_ACTIVE_MODE_STORAGE_KEY = 'funscript_stream_active_mode'
 // Howl配置信息
 export const HOWL_CONFIG_STORAGE_KEY = 'howl_config'
 
