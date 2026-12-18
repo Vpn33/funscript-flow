@@ -305,7 +305,6 @@ class SourcePageStreamer {
         if (!result.success) {
             this.running = false;
             this.warn(`启动流式输出失败: ${result.error}`);
-            return;
         }
         if (!this.running) return;
 
@@ -386,83 +385,163 @@ class SourcePageStreamer {
     }
 
     // ===== 音频同步 =====
-    // 在 video 元素下方插入与 video 同宽的频谱带（Shadow DOM 隔离网页样式）
+    // 创建可拖动的悬浮频谱图（类似悬浮组件）
     ensureSpectrum() {
         if (this.spectrum) return this.spectrum;
         const video = this.video;
-        if (!video || !video.parentElement) return null;
+        if (!video) return null;
+        // 初始定位：跟随悬浮组件位置，显示在组件下方
+        const panelHost = document.getElementById('funscript-flow-stream-panel');
+        let targetLeft, targetTop, panelWidth;
 
+        // 创建频谱图宿主（使用 Shadow DOM 隔离样式）
         const host = document.createElement('div');
         host.id = 'funscript-flow-spectrum';
-        host.style.position = 'absolute';
-        host.style.bottom = '-80px';
-        host.style.display = 'block';
-        host.style.height = '80px';
-        // host.style.margin = '4px 0 0 0';
-        host.style.width = '100%';
-        host.style.boxSizing = 'border-box';
+        host.className = 'ff-spectrum-host';
+        host.style.cssText = `
+            position: fixed;
+            z-index: 2147483647;
+            background: #000;
+            border-radius: 6px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+            user-select: none;
+            touch-action: none;
+        `;
 
-        const wrap = document.createElement('div');
-        wrap.style.width = '100%';
-        wrap.style.height = '100%';
-        wrap.style.background = '#000';
-        wrap.style.borderRadius = '6px';
-        wrap.style.overflow = 'hidden';
+        // 创建 Shadow DOM
+        const shadow = host.attachShadow({ mode: 'open' });
+
+        // 创建内部结构：标题栏 + 频谱画布
+        const header = document.createElement('div');
+        header.className = 'ff-spectrum-header';
+        header.style.cssText = `
+            height: 32px;
+            background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 8px;
+            cursor: grab;
+            border-radius: 6px 6px 0 0;
+        `;
+
+        // 标题文字
+        const title = document.createElement('span');
+        title.textContent = '音频频谱';
+        title.style.cssText = 'color: #ddd; font-size: 12px; font-weight: 500;';
+        header.appendChild(title);
+
+        // 关闭按钮
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'ff-spectrum-close';
+        closeBtn.innerHTML = '&times;';
+        closeBtn.style.cssText = `
+            width: 24px;
+            height: 24px;
+            border: none;
+            background: transparent;
+            color: #aaa;
+            font-size: 18px;
+            cursor: pointer;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        `;
+        closeBtn.addEventListener('click', () => this.spectrum.hideSpectrum());
+        header.appendChild(closeBtn);
+
+        // 频谱内容区
+        const content = document.createElement('div');
+        content.style.cssText = 'height: calc(80px - 32px);';
+
+        // 画布容器（保持宽度与视频一致）
+        const canvasWrap = document.createElement('div');
+        canvasWrap.style.cssText = `
+            width: ${panelWidth}px;
+            height: 100%;
+            background: #000;
+        `;
+
+        // Canvas 元素
         const canvas = document.createElement('canvas');
-        wrap.appendChild(canvas);
-        host.appendChild(wrap);
+        canvas.id = 'funscript-flow-spectrum-canvas';
+        canvas.style.cssText = 'width: 100%; height: 100%; display: block;';
+        canvasWrap.appendChild(canvas);
+        content.appendChild(canvasWrap);
+        shadow.appendChild(header);
+        shadow.appendChild(content);
 
-        const syncWidth = () => {
-            // 从 video 元素获取实际宽度（优先使用 offsetWidth，其次使用 getComputedStyle）
-            let width = video.offsetWidth;
-            if (width === 0) {
-                const computedStyle = window.getComputedStyle(video);
-                const styleWidth = computedStyle.width;
-                if (styleWidth) {
-                    const parsedWidth = parseFloat(styleWidth);
-                    const unit = styleWidth.replace(/[0-9.]*\s?/, '');
-                    width = parsedWidth * (unit === '%' ? 1 : unit === 'px' ? 1 : 1);
-                }
-            }
-            // 如果从 video 获取的宽度为 0，则使用父容器的宽度
-            if (width <= 0 && video.parentElement) {
-                width = video.parentElement.offsetWidth;
-            }
-            if (width > 0) host.style.width = `${Math.round(width)}px`;
+
+
+        if (panelHost) {
+            const panelRect = panelHost.getBoundingClientRect();
+            targetLeft = panelRect.left;
+            targetTop = panelRect.bottom + 8;
+            panelWidth = panelRect.width;
+        } else {
+            // 如果悬浮组件不存在，使用视频位置作为后备
+            const videoRect = video.getBoundingClientRect();
+            targetLeft = videoRect.left;
+            targetTop = videoRect.bottom + 8;
+            panelWidth = Math.max(videoRect.width, 320);
+        }
+
+        host.style.left = `${targetLeft}px`;
+        host.style.top = `${targetTop}px`;
+        host.style.width = `${panelWidth}px`;
+        host.style.height = '80px';
+
+        // ===== 简化拖动逻辑 =====
+        let dragging = false;
+        let offsetX = 0, offsetY = 0;
+
+        const onPointerDown = (e) => {
+            if (e.target.closest('.ff-spectrum-close') || e.button !== 0) return;
+            host.style.left = `${host.offsetLeft}px`;
+            host.style.top = `${host.offsetTop}px`;
+            host.style.right = 'auto';
+            dragging = true;
+            offsetX = e.clientX - host.offsetLeft;
+            offsetY = e.clientY - host.offsetTop;
+            e.preventDefault();
         };
-        syncWidth();
 
-        // 查找视频所在的容器，将频谱图添加到容器中
-        let container = video.parentElement;
-        while (container && container.tagName !== 'BODY') {
-            if (container.querySelector('video[data-funscript]')) {
-                // 找到包含视频的最近容器
-                break;
+        const onPointerMove = (e) => {
+            if (!dragging) return;
+            const maxL = Math.max(0, window.innerWidth - host.offsetWidth);
+            const maxT = Math.max(0, window.innerHeight - host.offsetHeight);
+            host.style.left = `${Math.max(0, Math.min(maxL, e.clientX - offsetX))}px`;
+            host.style.top = `${Math.max(0, Math.min(maxT, e.clientY - offsetY))}px`;
+        };
+
+        const onPointerUp = () => { dragging = false };
+
+        header.addEventListener('pointerdown', onPointerDown);
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+
+        // 将频谱图添加到 body（确保它出现在 DOM 中）
+        if (!document.documentElement.contains(host)) {
+            document.documentElement.appendChild(host);
+        }
+
+        // 保存频谱信息
+        this.spectrum = {
+            host,
+            canvas,
+            onPointerDown,
+            onPointerMove,
+            onPointerUp,
+            hideSpectrum: () => {
+                host.style.display = 'none';
+            },
+            showSpectrum: () => {
+                host.style.display = 'block';
             }
-            container = container.parentElement;
-        }
+        };
 
-        // 将频谱图插入到视频元素之后（在同一父容器中）
-        const parent = video.parentElement;
-        if (parent && parent.children.length > 0) {
-            const siblingIndex = Array.from(parent.children).indexOf(video);
-            if (siblingIndex >= 0 && siblingIndex < parent.children.length - 1) {
-                // 使用 afterend 插入到视频之后
-                video.insertAdjacentElement('afterend', host);
-            } else {
-                // 如果视频是最后一个，则追加到父容器末尾
-                parent.appendChild(host);
-            }
-        }
-
-        let observer = null;
-        if (window.ResizeObserver) {
-            observer = new ResizeObserver(syncWidth);
-            observer.observe(video.parentElement);
-        }
-        window.addEventListener('resize', syncWidth);
-
-        this.spectrum = { host, canvas, syncWidth, observer };
         this.updateSpectrumVisibility();
         return this.spectrum;
     }
@@ -474,8 +553,13 @@ class SourcePageStreamer {
 
     updateSpectrumVisibility() {
         if (!this.spectrum) return;
-        const visible = !!(this.config.audioSyncEnabled && this.config.audioSpectrumEnabled && this.audio);
-        this.setSpectrumVisible(visible);
+        // 基于配置决定是否显示频谱图（与视频播放状态无关）
+        const visible = !!(this.config.audioSyncEnabled && this.config.audioSpectrumEnabled);
+        if (visible) {
+            this.spectrum.showSpectrum();
+        } else {
+            this.spectrum.hideSpectrum();
+        }
     }
 
     // 源网页里音频必须保持在声卡上可听；等待用户手势后再接入，避免 AudioContext 挂起导致视频没声音
@@ -863,6 +947,11 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
             getStreamer().start();
             panel.startStatusTimer();
         }
+        // 根据配置决定是否显示频谱图：如果开启了音频同步和频谱，即使停止播放也保持显示
+        const shouldShowSpectrum = !!(streamConfig.audioSyncEnabled && streamConfig.audioSpectrumEnabled);
+        if (shouldShowSpectrum) {
+            getStreamer().ensureSpectrum();
+        }
     };
 
     const existing = document.querySelector(selector);
@@ -880,6 +969,8 @@ function bindSourcePageStreaming(selector, streamConfig, modesState, howlStatus)
         }
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
+
+
 }
 
 async function initSourcePageStreaming(page) {
@@ -944,7 +1035,6 @@ async function initSourcePageStreaming(page) {
         if (item.streamWithSourcePage) {
             // 如果是流式页面，就绑定视频元素
             boundSelectors.add(item.videoSelector);
-            await getHowlStatus(howlStatus);
             bindSourcePageStreaming(item.videoSelector, streamConfig, modesState, howlStatus);
         }
         // 如果找到了匹配项就发消息
@@ -952,17 +1042,17 @@ async function initSourcePageStreaming(page) {
     }
 }
 
-const getHowlStatus = async (howlStatus) => {
-    const howlConfStore = await storageSharedGet(HOWL_CONFIG_STORAGE_KEY);
-    const howlConfig = howlConfStore[HOWL_CONFIG_STORAGE_KEY];
-    if (howlConfig && howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
-        const response = await callHowlApi('/status', {});
-        if (response.success === true) {
-            howlStatus.connected = true;
-        }
-        Object.assign(howlStatus, response.data);
-    }
-};
+// const getHowlStatus = async (howlStatus) => {
+//     const howlConfStore = await storageSharedGet(HOWL_CONFIG_STORAGE_KEY);
+//     const howlConfig = howlConfStore[HOWL_CONFIG_STORAGE_KEY];
+//     if (howlConfig && howlConfig.howlEnabled === true && howlConfig.serverAddress && howlConfig.howlKey) {
+//         const response = await callHowlApi('/status', {});
+//         if (response.success === true) {
+//             howlStatus.connected = true;
+//         }
+//         Object.assign(howlStatus, response.data);
+//     }
+// };
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initSourcePageStreaming, { once: true });

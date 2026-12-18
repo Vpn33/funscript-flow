@@ -686,5 +686,7 @@ export function createStreamPanel({
 
 
     document.documentElement.appendChild(host)
+    // 默认加载一次
+    getStatus();
     return { destroy, setConfig, setModes, startStatusTimer, stopStatusTimer, initHowlStatus }
 }
