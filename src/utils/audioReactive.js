@@ -40,7 +40,7 @@ export class AudioReactiveAnalyzer {
      *        connectSpeakers=true 时保持原网页声音可听（源网页悬浮面板使用）；
      *        canvas 传入时用默认参数在该 canvas 上绘制频谱，不传则不渲染画面。
      */
-    attach(mediaElement, { connectSpeakers = true, canvas = null } = {}) {
+    attach(mediaElement, { connectSpeakers = true, canvas = null } = {}, customOptions = {}) {
         if (this.analyzer) return this.analyzer
         if (!mediaElement) throw new Error('未找到视频元素')
 
@@ -52,10 +52,10 @@ export class AudioReactiveAnalyzer {
             "channelLayout": "single",
             "colorMode": "gradient",
             "fadePeaks": false,
-            "fftSize": 8192,
+            "fftSize": 4096,
             "fillAlpha": 1,
             "frequencyScale": "bark",
-            "gradient": "classic",
+            "gradient": "rainbow",
             "gravity": 3.8,
             "ledBars": true,
             "linearAmplitude": true,
@@ -85,7 +85,7 @@ export class AudioReactiveAnalyzer {
             "showBgColor": true,
             "showFPS": false,
             "showPeaks": true,
-            "showScaleX": true,
+            "showScaleX": false,
             "showScaleY": false,
             "smoothing": 0.5,
             "spinSpeed": 0,
@@ -95,7 +95,7 @@ export class AudioReactiveAnalyzer {
             "weightingFilter": "D"
         };
 
-        Object.assign(options, {
+        Object.assign(options, customOptions, {
             source: mediaElement,
             connectSpeakers,
             useCanvas: !!canvas,
@@ -106,8 +106,6 @@ export class AudioReactiveAnalyzer {
 
         if (canvas) {
             options.canvas = canvas
-            options.showScaleX = false
-            options.showScaleY = false
         }
 
         this.analyzer = new AudioMotionAnalyzer(options)

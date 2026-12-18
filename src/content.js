@@ -394,12 +394,14 @@ class SourcePageStreamer {
 
         const host = document.createElement('div');
         host.id = 'funscript-flow-spectrum';
+        host.style.position = 'absolute';
+        host.style.bottom = '-80px';
         host.style.display = 'block';
         host.style.height = '80px';
-        host.style.margin = '4px auto 0';
+        // host.style.margin = '4px 0 0 0';
+        host.style.width = '100%';
         host.style.boxSizing = 'border-box';
 
-        const shadow = host.attachShadow({ mode: 'open' });
         const wrap = document.createElement('div');
         wrap.style.width = '100%';
         wrap.style.height = '100%';
@@ -408,20 +410,55 @@ class SourcePageStreamer {
         wrap.style.overflow = 'hidden';
         const canvas = document.createElement('canvas');
         wrap.appendChild(canvas);
-        shadow.appendChild(wrap);
+        host.appendChild(wrap);
 
         const syncWidth = () => {
-            const width = video.getBoundingClientRect().width;
+            // 从 video 元素获取实际宽度（优先使用 offsetWidth，其次使用 getComputedStyle）
+            let width = video.offsetWidth;
+            if (width === 0) {
+                const computedStyle = window.getComputedStyle(video);
+                const styleWidth = computedStyle.width;
+                if (styleWidth) {
+                    const parsedWidth = parseFloat(styleWidth);
+                    const unit = styleWidth.replace(/[0-9.]*\s?/, '');
+                    width = parsedWidth * (unit === '%' ? 1 : unit === 'px' ? 1 : 1);
+                }
+            }
+            // 如果从 video 获取的宽度为 0，则使用父容器的宽度
+            if (width <= 0 && video.parentElement) {
+                width = video.parentElement.offsetWidth;
+            }
             if (width > 0) host.style.width = `${Math.round(width)}px`;
         };
         syncWidth();
 
-        video.insertAdjacentElement('afterend', host);
+        // 查找视频所在的容器，将频谱图添加到容器中
+        let container = video.parentElement;
+        while (container && container.tagName !== 'BODY') {
+            if (container.querySelector('video[data-funscript]')) {
+                // 找到包含视频的最近容器
+                break;
+            }
+            container = container.parentElement;
+        }
+
+        // 将频谱图插入到视频元素之后（在同一父容器中）
+        const parent = video.parentElement;
+        if (parent && parent.children.length > 0) {
+            const siblingIndex = Array.from(parent.children).indexOf(video);
+            if (siblingIndex >= 0 && siblingIndex < parent.children.length - 1) {
+                // 使用 afterend 插入到视频之后
+                video.insertAdjacentElement('afterend', host);
+            } else {
+                // 如果视频是最后一个，则追加到父容器末尾
+                parent.appendChild(host);
+            }
+        }
 
         let observer = null;
         if (window.ResizeObserver) {
             observer = new ResizeObserver(syncWidth);
-            observer.observe(video);
+            observer.observe(video.parentElement);
         }
         window.addEventListener('resize', syncWidth);
 
@@ -470,7 +507,7 @@ class SourcePageStreamer {
         try {
             const spectrum = this.ensureSpectrum();
             const analyzer = new AudioReactiveAnalyzer();
-            analyzer.attach(this.video, { connectSpeakers: true, canvas: spectrum ? spectrum.canvas : null });
+            analyzer.attach(this.video, { connectSpeakers: true, canvas: spectrum ? spectrum.canvas : null }, { mode: 10 });
             analyzer.setSmoothing(effectiveSmoothing(this.config));
             this.audio = analyzer;
             this.updateSpectrumVisibility();
@@ -486,7 +523,9 @@ class SourcePageStreamer {
         if (this.processor) this.processor.setModulation({ volume: null, freqBias: 0 });
         this.power.restore();
         if (this.audio) this.audio.stop();
-        this.setSpectrumVisible(false);
+        // 根据配置决定是否显示频谱图：如果开启了音频同步和频谱，即使停止播放也保持显示
+        const shouldShowSpectrum = !!(this.config.audioSyncEnabled && this.config.audioSpectrumEnabled);
+        this.setSpectrumVisible(shouldShowSpectrum);
         if (this.audioGestureHandler) {
             window.removeEventListener('pointerdown', this.audioGestureHandler, true);
             window.removeEventListener('keydown', this.audioGestureHandler, true);

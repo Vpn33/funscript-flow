@@ -918,7 +918,7 @@ async function enableAudioSync() {
     if (!audioAnalyzer) {
         try {
             const analyzer = new AudioReactiveAnalyzer()
-            analyzer.attach(video, { connectSpeakers: true, canvas: spectrumCanvasRef.value })
+            analyzer.attach(video, { connectSpeakers: true, canvas: spectrumCanvasRef.value }, { 'showScaleX': true })
             analyzer.setSmoothing(effectiveSmoothing(streamConfig))
             audioAnalyzer = analyzer
             addLog('音频同步已启用，开始分析视频音频。', 'good')
